@@ -125,6 +125,28 @@ class Poster:
             del self.pending[:len(self.pending) - 20000]
 
 
+class MirrorPoster:
+    """Second destination (e.g. the hosted dashboard). Runs in its own thread so a slow or offline
+    connection never delays the main destination or the serial reading."""
+
+    def __init__(self, server, token):
+        import queue
+        import threading
+        self.poster = Poster(server, token)
+        self.q = queue.Queue(maxsize=2000)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def send(self, samples):
+        try:
+            self.q.put_nowait(list(samples))
+        except Exception:
+            pass                                  # queue full: drop for the mirror only
+
+    def _run(self):
+        while True:
+            self.poster.send(self.q.get())
+
+
 def serial_lines(port, baud):
     serial = need_serial()
     while True:
@@ -144,9 +166,10 @@ def serial_lines(port, baud):
 def cmd_json(a):
     token = a.token or os.environ.get("INGEST_TOKEN", "")
     poster = Poster(a.server, token)
+    mirror = MirrorPoster(a.mirror, a.mirror_token or os.environ.get("MIRROR_TOKEN", "")) if a.mirror else None
     batch, last = [], time.time()
     offset, last_tick = None, 0
-    print("Forwarding %s to %s (Ctrl+C to stop)" % (a.port, a.server))
+    print("Forwarding %s to %s%s (Ctrl+C to stop)" % (a.port, a.server, " and " + a.mirror if mirror else ""))
     try:
         for text in serial_lines(a.port, a.baud):
             if text.startswith("{"):
@@ -174,6 +197,8 @@ def cmd_json(a):
             elif text:
                 print("device:", text)
             if batch and (len(batch) >= 20 or time.time() - last > 0.5):
+                if mirror:
+                    mirror.send(batch)            # copy first: Poster.send keeps/edits its own list
                 poster.send(batch)
                 batch, last = [], time.time()
     except KeyboardInterrupt:
@@ -193,6 +218,8 @@ def main():
     ap.add_argument("--send", default="", help="log mode only: bytes to send once, e.g. '\\r\\n' (off by default)")
     ap.add_argument("--server", default="http://localhost:8000")
     ap.add_argument("--token", default="")
+    ap.add_argument("--mirror", default="", help="json mode: also send everything to this second server, e.g. the hosted dashboard")
+    ap.add_argument("--mirror-token", default="", help="token for --mirror (or env MIRROR_TOKEN)")
     a = ap.parse_args()
     {"list": cmd_list, "scan": cmd_scan, "log": cmd_log, "json": cmd_json}[a.mode](a)
 

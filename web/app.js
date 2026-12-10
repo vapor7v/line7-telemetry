@@ -534,14 +534,24 @@ async function loadRun(runId, follow) {
   setupRunUI(); render();
 }
 
+/* The server names a run in its own clock (UTC when hosted). Show recorded runs in the viewer's local time instead. */
+function runName(r) {
+  if (!r || r.source !== "live" || !r.started) return r ? r.name : "";
+  const d = new Date(r.started);
+  if (isNaN(d)) return r.name;
+  const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+  const p2 = (n) => String(n).padStart(2, "0");
+  return "Run " + p2(d.getDate()) + " " + mon + " " + p2(d.getHours()) + ":" + p2(d.getMinutes());
+}
+
 function setupRunUI() {
   const r = S.run;
   $("replay").hidden = S.following;
   $("scrub").max = String(Math.max(S.duration, 1)); $("scrub").value = String(S.playhead); $("scrubT").textContent = fmtT(S.playhead) + " / " + fmtT(S.duration);
   const b = $("banner");
   if (r.source === "sample") { b.className = "banner"; b.textContent = "Showing a generated sample run. These values are not from the instrument."; b.hidden = false; }
-  else if (S.following) { b.className = "banner info"; b.textContent = "Live: " + r.name; b.hidden = false; }
-  else { b.className = "banner info"; b.textContent = r.name + (r.live ? "" : " (finished)"); b.hidden = false; }
+  else if (S.following) { b.className = "banner info"; b.textContent = "Live: " + runName(r); b.hidden = false; }
+  else { b.className = "banner info"; b.textContent = runName(r) + (r.live ? "" : " (finished)"); b.hidden = false; }
   const dl = $("downloads"); dl.hidden = STATIC;      // downloads need the server
   const id = encodeURIComponent(r.run_id);
   $("dlFmoc").href = "/api/runs/" + id + "/fmoc.csv"; $("dlLc").href = "/api/runs/" + id + "/loadcell.csv"; $("dlXlsx").href = "/api/runs/" + id + "/run.xlsx";
@@ -554,10 +564,10 @@ async function refreshRuns() {
   const runs = await getJSON("/api/runs");
   const sel = $("runSel"); const cur = sel.value; sel.replaceChildren();
   const live = runs.find((r) => r.live);
-  if (live) sel.append(el("option", { value: "__live" }, "Live: " + live.name));
+  if (live) sel.append(el("option", { value: "__live" }, "Live: " + runName(live)));
   for (const r of runs) {
     if (r.live) continue;                      // the live run is listed once, at the top
-    const label = (r.source === "sample" ? "Sample: " : "") + r.name;
+    const label = (r.source === "sample" ? "Sample: " : "") + runName(r);
     sel.append(el("option", { value: r.run_id }, label));
   }
   if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
