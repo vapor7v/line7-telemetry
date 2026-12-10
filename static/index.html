@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LINE 7 Telemetry</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>LINE 7 Telemetry</h1>
+  <ul class="sensors" id="sensors" aria-label="Sensor status"></ul>
+  <div class="controls">
+    <label>Run <select id="runSel"></select></label>
+    <label>View <select id="winSel">
+      <option value="0">Whole run</option>
+      <option value="300">Last 5 min</option>
+      <option value="900">Last 15 min</option>
+    </select></label>
+    <details class="menu" id="downloads" hidden>
+      <summary>Download</summary>
+      <div class="menu-list">
+        <a id="dlFmoc" href="#">Fmoc-UV (CSV)</a>
+        <a id="dlLc" href="#">Load cell (CSV)</a>
+        <a id="dlXlsx" href="#">Both sheets (Excel)</a>
+      </div>
+    </details>
+  </div>
+</header>
+
+<div id="banner" class="banner" role="status" hidden></div>
+
+<div id="replay" class="replay" hidden>
+  <button id="playBtn" type="button">Play</button>
+  <label class="sr">Replay speed <select id="speedSel">
+    <option value="1">1x</option><option value="10" selected>10x</option><option value="60">60x</option>
+  </select></label>
+  <input id="scrub" type="range" min="0" max="100" step="0.1" value="0" aria-label="Position in run">
+  <output id="scrubT">0:00</output>
+</div>
+
+<main>
+  <section class="panel" aria-labelledby="fmocH">
+    <div class="panel-head">
+      <h2 id="fmocH">Fmoc-UV absorbance</h2>
+      <dl class="stats" id="fmocStats"></dl>
+    </div>
+    <div class="views" id="fmocViews" role="tablist" aria-label="Fmoc-UV views">
+      <button type="button" role="tab" data-view="trace" aria-selected="true">Trace</button>
+      <button type="button" role="tab" data-view="overlay" aria-selected="false">Peaks overlaid</button>
+      <button type="button" role="tab" data-view="cycles" aria-selected="false">Across cycles</button>
+      <label class="metric" id="fmocMetricBox" hidden>Measure
+        <select id="fmocMetric">
+          <option value="fwhm_s">Width at half height</option>
+          <option value="area">Area</option>
+          <option value="height">Height</option>
+        </select>
+      </label>
+    </div>
+    <div class="empty-state" id="fmocEmpty" hidden>
+      <strong>Fmoc-UV detector not sending data yet</strong>
+      <span>The absorbance trace and the cycle table appear here as soon as the detector reports.</span>
+    </div>
+    <div class="chart" id="fmocChart"><canvas role="img" aria-label="Fmoc-UV absorbance over time"></canvas><div class="tip" hidden></div></div>
+    <div class="legend" id="fmocLegend"></div>
+    <div class="table-wrap" id="peakWrap">
+      <table id="peakTable">
+        <caption class="sr">Deprotection cycles</caption>
+        <thead><tr><th>Cycle</th><th>Time</th><th class="num">Height</th><th class="num">Area</th><th class="num">Width at half height</th><th class="num">Back to baseline</th><th>Note</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="lcH">
+    <div class="panel-head">
+      <h2 id="lcH">Load cell weight</h2>
+      <dl class="stats" id="lcStats"></dl>
+    </div>
+    <div class="views" id="lcViews" role="tablist" aria-label="Load cell views">
+      <button type="button" role="tab" data-view="time" aria-selected="true">Weight over time</button>
+      <button type="button" role="tab" data-view="doses" aria-selected="false">Dose curves</button>
+      <button type="button" role="tab" data-view="consistency" aria-selected="false">Dose consistency</button>
+      <label class="metric" id="lcShowBox">Show
+        <select id="lcShow">
+          <option value="rel">Both, change from start</option>
+          <option value="abs">Both, actual weight</option>
+          <option value="loadcell_disp">Dispenser only</option>
+          <option value="loadcell_arm">Arm only</option>
+        </select>
+      </label>
+      <label class="metric" id="lcMetricBox" hidden>Measure
+        <select id="lcMetric">
+          <option value="net">Weight added</option>
+          <option value="fill">Fill time</option>
+          <option value="rate">Fill rate</option>
+        </select>
+      </label>
+    </div>
+    <div class="empty-state" id="lcEmpty" hidden>
+      <strong>Load cells not sending data yet</strong>
+      <span>Weight appears here as soon as the board reports. Check the bridge is running and the board is powered.</span>
+    </div>
+    <div class="chart" id="lcChart"><canvas role="img" aria-label="Load cell weight over time"></canvas><div class="tip" hidden></div></div>
+    <div class="legend" id="lcLegend"></div>
+    <div class="table-wrap" id="doseWrap">
+      <table id="doseTable">
+        <caption class="sr">Weight changes</caption>
+        <thead><tr><th>#</th><th>Time</th><th>Load cell</th><th class="num">Before</th><th class="num">After</th><th class="num">Change</th><th class="num">Fill time</th><th class="num">Rate</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer id="foot"></footer>
+<script>window.LINE7_STATIC = true;</script>
+<script src="app.js"></script>
+</body>
+</html>

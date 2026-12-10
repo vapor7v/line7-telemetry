@@ -1,0 +1,6 @@
+data/
+__pycache__/
+
+seed/*.db-*
+INGEST_TOKEN*
+*.log

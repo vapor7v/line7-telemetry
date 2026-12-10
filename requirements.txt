@@ -1,0 +1,1 @@
+# No packages needed for the server. Install pyserial only where the bridge runs: pip install pyserial

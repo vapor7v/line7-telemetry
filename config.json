@@ -1,0 +1,29 @@
+{
+  "title": "LINE 7 Telemetry",
+  "idle_end_s": 60,
+  "fmoc": {
+    "sensor": "fmoc_uv",
+    "primary": "abs_365",
+    "channels": {
+      "abs_365": {"label": "365 nm"},
+      "abs_460": {"label": "460 nm"}
+    },
+    "unit": "AU",
+    "unit_confirmed": false,
+    "start_delta": 0.05,
+    "end_frac": 0.05,
+    "broaden_ratio": 1.2,
+    "area_ratio": 0.5,
+    "ref_cycles": 3,
+    "saturation_au": null,
+    "flat_top_samples": 8,
+    "aux": {
+      "cell_temp": {"label": "Cell temperature", "unit": "degC"}
+    }
+  },
+  "loadcells": {
+    "loadcell_disp": {"label": "Dispenser load cell", "scale": 0.1, "unit": "g", "unit_confirmed": false},
+    "loadcell_arm": {"label": "Arm load cell", "scale": 0.1, "unit": "g", "unit_confirmed": false}
+  },
+  "dose": {"settle_s": 2.0, "settle_tol": 3.0, "min_delta": 20.0, "min_samples": 5}
+}
