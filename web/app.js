@@ -140,6 +140,7 @@ class Chart {
     this._X = X; this._Y = Y; this._g = g;
     const FONT = "'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif";
     c.font = "12px " + FONT; c.textBaseline = "middle";
+    if (this.o.strips) { this.drawStrips(c, g, X, FONT); return; }
     // grid and y labels
     const ys = this.o.yStep || niceStep((y1 - y0) / 4);
     c.strokeStyle = "#e7ebf0"; c.fillStyle = "#5d6b7b"; c.lineWidth = 1; c.textAlign = "right";
@@ -192,11 +193,49 @@ class Chart {
     // empty state
     if (!this.series.some((s) => s.n > 0)) { c.fillStyle = "#5d6b7b"; c.textAlign = "center"; c.textBaseline = "middle"; c.font = "14px " + FONT; c.fillText(this.o.empty, g.l + (g.w - g.l - g.r) / 2, g.h / 2); }
   }
+  /* Rows of coloured segments, one row per kind of thing: [{label, segs:[{t0, t1, color, ink, text}]}] */
+  drawStrips(c, g, X, FONT) {
+    const [x0, x1] = this.xr, rows = this.o.strips, gap = 6, top = g.t + 4, xr_ = g.w - g.r;
+    const rowH = Math.max(14, Math.min(34, Math.floor((g.h - g.t - g.b - 8 - gap * (rows.length - 1)) / rows.length)));
+    c.textAlign = "center"; c.textBaseline = "top"; c.strokeStyle = "#e7ebf0"; c.fillStyle = "#5d6b7b"; c.lineWidth = 1;
+    for (const tk of (this.o.xTicks || timeTicks)(x0, x1, g.w - g.l - g.r)) {
+      const x = Math.round(X(tk.v)) + 0.5; c.beginPath(); c.moveTo(x, g.h - g.b); c.lineTo(x, g.h - g.b + 4); c.stroke(); c.fillText(tk.label, x, g.h - g.b + 7);
+    }
+    rows.forEach((r, i) => {
+      const y = top + i * (rowH + gap);
+      c.fillStyle = "#f2f4f7"; c.beginPath(); c.roundRect(g.l, y, xr_ - g.l, rowH, 6); c.fill();
+      c.fillStyle = "#1d2733"; c.font = "12px " + FONT; c.textAlign = "right"; c.textBaseline = "middle"; c.fillText(r.label, g.l - 10, y + rowH / 2);
+      c.save(); c.beginPath(); c.rect(g.l, y, xr_ - g.l, rowH); c.clip();
+      for (const sg of r.segs) {
+        if (sg.t1 < x0 || sg.t0 > x1) continue;
+        const xa = X(Math.max(sg.t0, x0)), xb = Math.max(X(Math.min(sg.t1, x1)), xa + 2);
+        c.fillStyle = sg.color; c.fillRect(xa, y, xb - xa, rowH);
+        if (sg.text && xb - xa > c.measureText(sg.text).width + 6) { c.fillStyle = sg.ink || "#fff"; c.font = "12px " + FONT; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(sg.text, (xa + xb) / 2, y + rowH / 2); }
+      }
+      c.restore();
+    });
+    if (this.hoverT !== null && this.o.tooltip !== false) { const x = Math.round(X(this.hoverT)) + 0.5; c.strokeStyle = "#1d2733"; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x, g.t); c.lineTo(x, g.h - g.b); c.stroke(); c.setLineDash([]); }
+    if (!rows.some((r) => r.segs.length)) { c.fillStyle = "#5d6b7b"; c.textAlign = "center"; c.textBaseline = "middle"; c.font = "14px " + FONT; c.fillText(this.o.empty, g.l + (g.w - g.l - g.r) / 2, g.h / 2); }
+  }
   hover(px) {
     if (!this._g || this.o.tooltip === false) return; const g = this._g;
     if (px < g.l || px > g.w - g.r) { this.hoverT = null; this.tip.hidden = true; this.draw(); return; }
     const t = this.xr[0] + (px - g.l) / (g.w - g.l - g.r) * (this.xr[1] - this.xr[0]);
     this.hoverT = t;
+    if (this.o.strips) {
+      const lines = [];
+      for (const r of this.o.strips) {
+        const sg = r.segs.find((x) => t >= x.t0 && t < x.t1);
+        const on = r.label === "Bubbles" ? "Bubbles <b>" + (sg ? "present" : "none") + "</b>" : null;
+        if (on) lines.push(on);
+        else if (sg) lines.push('<span style="color:' + sg.color + '">&#9632;</span> <b>' + r.label + "</b> since " + fmtT(Math.max(0, sg.t0 + 0.5)) + " (" + Math.round(sg.t1 - sg.t0) + " s)");
+      }
+      if (!lines.some((l) => l.includes("since"))) lines.unshift("No usable frame");
+      this.tip.innerHTML = "<div>" + (this.o.xFmt ? this.o.xFmt(t) : fmtT(t)) + "</div>" + lines.join("<br>");
+      this.tip.hidden = false;
+      const tw = this.tip.offsetWidth; this.tip.style.left = Math.min(Math.max(px + 12, 0), g.w - tw - 4) + "px"; this.tip.style.top = "6px";
+      this.draw(); return;
+    }
     const lines = [];
     const tol = this.o.dots ? 0.6 : Math.max(5, (this.xr[1] - this.xr[0]) / 40);
     for (const s of this.series) {
@@ -412,26 +451,30 @@ function camSeries(ch) {
 }
 /* Raw image statistics only. Their meaning for the process is not validated yet, so no verdicts are drawn from them. */
 const STATE_COLORS = { no_vessel: "#8896a6", empty: "#b9c2cc", dry_resin: "#d9a441", wet_resin: "#8a5a2b", liquid: "#2b7bbf", foam: "#7bb8a8" };
+const STATE_INK = { no_vessel: "#fff", empty: "#1d2733", dry_resin: "#1d2733", wet_resin: "#fff", liquid: "#fff", foam: "#1d2733" };
+/* Merge neighbouring readings with the same value into one segment. A glare gap or a pause in the readings ends it. */
+function segmentsOf(s, pick) {
+  const out = []; let cur = null; const n = visibleCount(s);
+  for (let i = 0; i < n; i++) {
+    const hit = s.q[i] === "ok" ? pick(s.v[i]) : null;
+    const gap = cur && s.t[i] - cur.last > 3;
+    if (cur && (!hit || hit.key !== cur.key || gap)) { cur.seg.t1 = cur.last + 0.5; out.push(cur.seg); cur = null; }
+    if (hit && !cur) cur = { key: hit.key, last: s.t[i], seg: Object.assign({ t0: s.t[i] - 0.5, t1: s.t[i] + 0.5 }, hit.seg) };
+    else if (hit) cur.last = s.t[i];
+  }
+  if (cur) { cur.seg.t1 = cur.last + 0.5; out.push(cur.seg); }
+  return out;
+}
 function renderState(xr, legend) {
   const cfg = S.cfg.camera, st = S.series[camKey("state")], bu = S.series[camKey("bubbles")];
   const byCode = {}; for (const x of cfg.states) byCode[x.code] = x;
-  const series = [];
-  if (st) {
-    const n = visibleCount(st);
-    series.push({ key: "state", label: "State", color: "#5d6b7b", t: st.t, v: st.v, q: st.q, n, k: 1, noLine: true, pc: st.v.map((c) => (STATE_COLORS[(byCode[c] || {}).key] || "#5d6b7b")) });
-  }
-  if (bu) {
-    const n = visibleCount(bu), t = [], v = [], q = [];
-    for (let i = 0; i < n; i++) if (bu.v[i] >= 0.5) { t.push(bu.t[i]); v.push(cfg.states.length); q.push(bu.q[i]); }
-    series.push({ key: "bubbles", label: "Bubbles", color: "#c0572b", t, v, q, n: t.length, k: 1, noLine: true });
-  }
-  const label = (c) => (c === cfg.states.length ? "Bubbles" : (byCode[Math.round(c)] || {}).label || "");
-  const view = { zero: false, minSpan: cfg.states.length + 1, yStep: 1, yLeft: 96, dots: true, tooltip: true, xFmt: fmtT, xTicks: timeTicks,
-    yFmt: label, vFmt: label, empty: "No camera data in this run" };
-  legend.replaceChildren(...cfg.states.map((x) => legendItem(STATE_COLORS[x.key], x.label)), legendItem("#c0572b", "Bubbles present"),
-    el("span", {}, "Proposed view. Each dot is one reading; a gap is a frame rejected for glare."));
+  const rows = cfg.states.map((x) => ({ label: x.label, segs: st ? segmentsOf(st, (v) => (Math.round(v) === x.code ? { key: x.key, seg: { color: STATE_COLORS[x.key] } } : null)) : [] }));
+  rows.push({ label: "Bubbles", segs: bu ? segmentsOf(bu, (v) => (v >= 0.5 ? { key: "b", seg: { color: "#c0572b" } } : null)) : [] });
+  const view = { tooltip: true, yLeft: 100, xFmt: fmtT, xTicks: timeTicks, empty: "No camera data in this run" };
+  view.strips = rows;
+  legend.replaceChildren(el("span", {}, "Proposed view. One lane per state; a bar means the vessel was in that state. No bar in any lane means no usable frame (glare or no reading)."));
   camChart.viewKey = "state";
-  camChart.set(series, [], xr, [], view);
+  camChart.set([], [], xr, [], view);
 }
 
 function renderCamera(xr) {

@@ -1,0 +1,3 @@
+opencv-python-headless
+numpy
+# Daheng cameras (--source gx): install the Galaxy SDK from Daheng Imaging, which provides gxipy
