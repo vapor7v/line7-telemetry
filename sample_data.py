@@ -3,6 +3,8 @@
 This is generated data, not a recording. It is stored with source "sample" and the dashboard
 labels it as such. It has 12 deprotection cycles; from cycle 8 the peaks widen and shrink so the
 width and area flags have something to show, and one cycle has a single-sample spike.
+It also has generated top-down vessel camera statistics (brightness, motion, state, bubbles) so the camera panel has
+something to show before a real camera is connected. They tell no process story.
 """
 import math
 import random
@@ -41,5 +43,54 @@ def generate(seed=7, cycles=12, period=100.0):
         part = 0.0 if into <= 0 else (1.0 if into >= 1 else into * into * (3 - 2 * into))
         w = 150.0 + sum((300.0 + 12 * j) for j in range(k)) + add * part
         rows.append((t, "loadcell_disp", "weight_raw", round(w + rng.gauss(0, 0.8), 1), "ok"))
+    rows.extend(_camera(rng, cycles, period, total))
     rows.sort(key=lambda r: r[0])
     return rows
+
+
+def _camera(rng, cycles, period, total):
+    """Top-down vessel camera raw statistics, one reading per second (generated, not a recording).
+
+    Deliberately plain: brightness wanders slightly around a constant, and motion is high during an
+    invented 'mixing' window of each cycle. It carries no process story. One short glare event is rejected by the
+    quality gate (shown as a gap).
+    """
+    out = []
+    mot = 2.0
+    for t in range(0, int(total)):
+        k = min(cycles - 1, t // int(period))
+        tc = t - k * period
+        tmot = 50.0 if 8 <= tc < 62 else 2.0
+        mot += (tmot - mot) * (1 - math.exp(-1.0 / 2.0))
+        bright = 70.0 + 3.0 * math.sin(t / 37.0) + rng.gauss(0, 0.4)
+        mo = min(100.0, max(0.0, mot + (rng.gauss(0, 7.0) if mot > 20 else rng.gauss(0, 0.8))))
+        q = "glare" if (k == 5 and 44 <= tc < 47) else "ok"
+        if q != "ok":
+            bright += 22.0
+        st, bub = _state(k, tc, t)
+        for ch, v in (("brightness_l", bright), ("motion", mo), ("state", st), ("bubbles", bub)):
+            out.append((float(t), "cam_vessel", ch, round(v, 2), q))
+    return out
+
+
+def _state(k, tc, t):
+    """Invented state sequence, to show what a state strip would look like. Codes follow config.json camera.states:
+    0 no vessel, 1 empty, 2 dry resin, 3 wet resin, 4 liquid, 5 foam. Bubbles are 0 or 1.
+    """
+    if k == 0 and tc < 3:
+        return 0, 0
+    if k == 0 and tc < 6:
+        return 1, 0
+    if k == 0 and tc < 8:
+        return 2, 0
+    if tc < 8:
+        return 3, 0                                  # resin wet from the previous cycle
+    if tc < 62:
+        foam = 30 <= tc < 40 or (k >= 7 and 50 <= tc < 56)
+        bubbles = 1 if 20 <= tc < 58 else 0
+        return (5 if foam else 4), bubbles           # liquid over the resin, some foam while mixing
+    if tc < 76:
+        return 3, 0                                  # drained: resin wet, no free liquid
+    if tc < 95:
+        return 4, 1 if 80 <= tc < 88 else 0          # wash
+    return 3, 0

@@ -5,8 +5,12 @@
     "sensor": "fmoc_uv",
     "primary": "abs_365",
     "channels": {
-      "abs_365": {"label": "365 nm"},
-      "abs_460": {"label": "460 nm"}
+      "abs_365": {
+        "label": "365 nm"
+      },
+      "abs_460": {
+        "label": "460 nm"
+      }
     },
     "unit": "AU",
     "unit_confirmed": false,
@@ -18,12 +22,89 @@
     "saturation_au": null,
     "flat_top_samples": 8,
     "aux": {
-      "cell_temp": {"label": "Cell temperature", "unit": "degC"}
+      "cell_temp": {
+        "label": "Cell temperature",
+        "unit": "degC"
+      }
     }
   },
   "loadcells": {
-    "loadcell_disp": {"label": "Dispenser load cell", "scale": 0.1, "unit": "g", "unit_confirmed": false},
-    "loadcell_arm": {"label": "Arm load cell", "scale": 0.1, "unit": "g", "unit_confirmed": false}
+    "loadcell_disp": {
+      "label": "Dispenser load cell",
+      "scale": 0.1,
+      "unit": "g",
+      "unit_confirmed": false
+    },
+    "loadcell_arm": {
+      "label": "Arm load cell",
+      "scale": 0.1,
+      "unit": "g",
+      "unit_confirmed": false
+    }
   },
-  "dose": {"settle_s": 2.0, "settle_tol": 3.0, "min_delta": 20.0, "min_samples": 5}
+  "camera": {
+    "sensor": "cam_vessel",
+    "label": "Vessel camera",
+    "primary": "brightness_l",
+    "channels": {
+      "brightness_l": {
+        "label": "Brightness",
+        "unit": "L*",
+        "digits": 1
+      },
+      "motion": {
+        "label": "Motion",
+        "unit": "%",
+        "digits": 0
+      },
+      "state": {
+        "label": "State",
+        "unit": "",
+        "digits": 0
+      },
+      "bubbles": {
+        "label": "Bubbles",
+        "unit": "",
+        "digits": 0
+      }
+    },
+    "states": [
+      {
+        "code": 0,
+        "key": "no_vessel",
+        "label": "No vessel"
+      },
+      {
+        "code": 1,
+        "key": "empty",
+        "label": "Empty vessel"
+      },
+      {
+        "code": 2,
+        "key": "dry_resin",
+        "label": "Dry resin"
+      },
+      {
+        "code": 3,
+        "key": "wet_resin",
+        "label": "Wet resin"
+      },
+      {
+        "code": 4,
+        "key": "liquid",
+        "label": "Liquid"
+      },
+      {
+        "code": 5,
+        "key": "foam",
+        "label": "Foam"
+      }
+    ]
+  },
+  "dose": {
+    "settle_s": 2.0,
+    "settle_tol": 3.0,
+    "min_delta": 20.0,
+    "min_samples": 5
+  }
 }

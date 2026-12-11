@@ -121,5 +121,17 @@ class ExportTests(unittest.TestCase):
         self.assertIn("a&lt;b", z.read("xl/worksheets/sheet2.xml").decode())
 
 
+class SampleCameraTest(unittest.TestCase):
+    def test_sample_has_camera_channels(self):
+        from sample_data import generate
+        rows = [r for r in generate() if r[1] == "cam_vessel"]
+        self.assertEqual({r[2] for r in rows}, {"brightness_l", "motion", "state", "bubbles"})
+        mo = [r[3] for r in rows if r[2] == "motion"]
+        self.assertTrue(all(0 <= v <= 100 for v in mo))
+        self.assertTrue({r[3] for r in rows if r[2] == "state"} <= {0, 1, 2, 3, 4, 5})
+        self.assertTrue({r[3] for r in rows if r[2] == "bubbles"} <= {0, 1})
+        self.assertTrue(any(r[4] == "glare" for r in rows))        # the rejected-frame example is present
+
+
 if __name__ == "__main__":
     unittest.main()

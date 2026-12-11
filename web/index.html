@@ -22,7 +22,8 @@
       <div class="menu-list">
         <a id="dlFmoc" href="#">Fmoc-UV (CSV)</a>
         <a id="dlLc" href="#">Load cell (CSV)</a>
-        <a id="dlXlsx" href="#">Both sheets (Excel)</a>
+        <a id="dlCam" href="#">Vessel camera (CSV)</a>
+        <a id="dlXlsx" href="#">All sheets (Excel)</a>
       </div>
     </details>
   </div>
@@ -110,6 +111,29 @@
         <tbody></tbody>
       </table>
     </div>
+  </section>
+
+  <section class="panel" aria-labelledby="camH">
+    <div class="panel-head">
+      <h2 id="camH">Vessel camera (top view)</h2>
+      <dl class="stats" id="camStats"></dl>
+    </div>
+    <div class="views" id="camViews" role="tablist" aria-label="Vessel camera views">
+      <button type="button" role="tab" data-view="bright" aria-selected="true">Brightness</button>
+      <button type="button" role="tab" data-view="motion" aria-selected="false">Motion</button>
+      <button type="button" role="tab" data-view="state" aria-selected="false">State (proposed)</button>
+    </div>
+    <div class="empty-state" id="camEmpty" hidden>
+      <strong>Vessel camera not sending data yet</strong>
+      <span>The camera readings appear here as soon as the camera computer reports.</span>
+    </div>
+    <div class="cam-body" id="camBody">
+      <div class="cam-main">
+        <div class="chart" id="camChart"><canvas role="img" aria-label="Vessel camera readings over time"></canvas><div class="tip" hidden></div></div>
+        <div class="legend" id="camLegend"></div>
+      </div>
+    </div>
+    <p class="note" id="camNote"></p>
   </section>
 </main>
 

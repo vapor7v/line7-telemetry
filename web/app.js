@@ -2,7 +2,8 @@
 /* LINE 7 telemetry dashboard. No libraries: two canvas charts, two tables, one live stream. */
 
 const $ = (id) => document.getElementById(id);
-const COLORS = { abs_365: "#1b5faa", abs_460: "#8aa0b8", loadcell_disp: "#0f766e", loadcell_arm: "#6b7fa8" };
+const COLORS = { abs_365: "#1b5faa", abs_460: "#8aa0b8", loadcell_disp: "#0f766e", loadcell_arm: "#6b7fa8",
+  brightness_l: "#6d3fa0", motion: "#6d3fa0" };
 const REF_GREY = "#9aa8b8", FLAG = "#b45309", UV = "#1b5faa";
 
 const S = {
@@ -19,7 +20,7 @@ const S = {
   health: {},
   hoverPeak: null,
 };
-const UI = { fmocView: "trace", fmocMetric: "fwhm_s", lcView: "time", lcMetric: "net", lcShow: "rel" };
+const UI = { fmocView: "trace", fmocMetric: "fwhm_s", lcView: "time", lcMetric: "net", lcShow: "rel", camView: "bright" };
 
 /* ---------- helpers ---------- */
 function fmtT(s) {
@@ -114,7 +115,7 @@ class Chart {
     if (this.viewKey !== this._k) { this._k = this.viewKey; this.zoom = null; this.updateBar(); }   // a different view has a different time axis
     this.fullXr = xr; this.xr = this.zoom || xr; this.draw();
   }
-  geom() { const w = this.canvas.clientWidth, h = this.canvas.clientHeight; return { w, h, l: 52, r: 14, t: 22, b: 24 }; }
+  geom() { const w = this.canvas.clientWidth, h = this.canvas.clientHeight; return { w, h, l: this.o.yLeft || 52, r: 14, t: 22, b: 24 }; }
   yRange() {
     let lo = Infinity, hi = -Infinity;
     for (const s of this.series) {
@@ -140,7 +141,7 @@ class Chart {
     const FONT = "'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif";
     c.font = "12px " + FONT; c.textBaseline = "middle";
     // grid and y labels
-    const ys = niceStep((y1 - y0) / 4);
+    const ys = this.o.yStep || niceStep((y1 - y0) / 4);
     c.strokeStyle = "#e7ebf0"; c.fillStyle = "#5d6b7b"; c.lineWidth = 1; c.textAlign = "right";
     for (let v = Math.ceil(y0 / ys) * ys; v <= y1 + 1e-9; v += ys) {
       const y = Math.round(Y(v)) + 0.5; c.beginPath(); c.moveTo(g.l, y); c.lineTo(g.w - g.r, y); c.stroke();
@@ -176,7 +177,7 @@ class Chart {
         const x = X(s.t[i]), y = Y(s.v[i] * s.k - (s.off || 0));
         if (pen) c.lineTo(x, y); else { c.moveTo(x, y); pen = true; }
       }
-      if (!this.o.dots || s.n > 1) c.stroke();
+      if (!s.noLine && (!this.o.dots || s.n > 1)) c.stroke();
       if (this.o.dots) {
         for (let i = a; i < b; i++) {
           if (s.q[i] !== "ok") continue;
@@ -215,6 +216,8 @@ class Chart {
 const AU = () => (S.cfg ? S.cfg.fmoc.unit : "");
 const fmocChart = new Chart($("fmocChart"), { zero: true, minSpan: 0.2, yFmt: (v) => v.toFixed(2), vFmt: (v) => v.toFixed(3) + " " + AU(), empty: "No Fmoc-UV data in this run" });
 const lcChart = new Chart($("lcChart"), { zero: false, minSpan: 2, yFmt: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)), vFmt: (v) => v.toFixed(2), empty: "No load cell data in this run" });
+
+const camChart = new Chart($("camChart"), { zero: true, minSpan: 20, yFmt: (v) => v.toFixed(0), vFmt: (v) => v.toFixed(1), empty: "No camera data in this run" });
 
 /* ---------- data views ---------- */
 const cutoff = () => (S.following ? Infinity : S.playhead);
@@ -400,6 +403,67 @@ function renderLoad(xr, ls, rows) {
   }
 }
 
+/* ---------- vessel camera ---------- */
+const camKey = (ch) => S.cfg.camera.sensor + "/" + ch;
+const camLabel = (ch) => S.cfg.camera.channels[ch].label;
+function camSeries(ch) {
+  const s = S.series[camKey(ch)]; if (!s) return null;
+  return { key: ch, label: camLabel(ch), color: COLORS[ch], t: s.t, v: s.v, q: s.q, n: visibleCount(s), k: 1 };
+}
+/* Raw image statistics only. Their meaning for the process is not validated yet, so no verdicts are drawn from them. */
+const STATE_COLORS = { no_vessel: "#8896a6", empty: "#b9c2cc", dry_resin: "#d9a441", wet_resin: "#8a5a2b", liquid: "#2b7bbf", foam: "#7bb8a8" };
+function renderState(xr, legend) {
+  const cfg = S.cfg.camera, st = S.series[camKey("state")], bu = S.series[camKey("bubbles")];
+  const byCode = {}; for (const x of cfg.states) byCode[x.code] = x;
+  const series = [];
+  if (st) {
+    const n = visibleCount(st);
+    series.push({ key: "state", label: "State", color: "#5d6b7b", t: st.t, v: st.v, q: st.q, n, k: 1, noLine: true, pc: st.v.map((c) => (STATE_COLORS[(byCode[c] || {}).key] || "#5d6b7b")) });
+  }
+  if (bu) {
+    const n = visibleCount(bu), t = [], v = [], q = [];
+    for (let i = 0; i < n; i++) if (bu.v[i] >= 0.5) { t.push(bu.t[i]); v.push(cfg.states.length); q.push(bu.q[i]); }
+    series.push({ key: "bubbles", label: "Bubbles", color: "#c0572b", t, v, q, n: t.length, k: 1, noLine: true });
+  }
+  const label = (c) => (c === cfg.states.length ? "Bubbles" : (byCode[Math.round(c)] || {}).label || "");
+  const view = { zero: false, minSpan: cfg.states.length + 1, yStep: 1, yLeft: 96, dots: true, tooltip: true, xFmt: fmtT, xTicks: timeTicks,
+    yFmt: label, vFmt: label, empty: "No camera data in this run" };
+  legend.replaceChildren(...cfg.states.map((x) => legendItem(STATE_COLORS[x.key], x.label)), legendItem("#c0572b", "Bubbles present"),
+    el("span", {}, "Proposed view. Each dot is one reading; a gap is a frame rejected for glare."));
+  camChart.viewKey = "state";
+  camChart.set(series, [], xr, [], view);
+}
+
+function renderCamera(xr) {
+  const cfg = S.cfg.camera, v = UI.camView, legend = $("camLegend");
+  const get = (ch) => camSeries(ch);
+  const hm = { tooltip: true, xFmt: fmtT, xTicks: timeTicks, dots: false };
+  if (v === "state") { renderState(xr, legend); camStatsAndNote(cfg); return; }
+  const spec = {
+    bright: { ch: "brightness_l", zero: false, minSpan: 20, fmt: (x) => x.toFixed(1) + " L*", note: "Mean lightness (L*) of the picture inside the region of interest; higher is paler." },
+    motion: { ch: "motion", zero: true, minSpan: 40, fmt: (x) => x.toFixed(0) + " %", note: "Share of the picture that changed between frames. Gaps are frames rejected for glare." },
+  }[v];
+  const series = [get(spec.ch)].filter(Boolean);
+  const view = Object.assign({ zero: spec.zero, minSpan: spec.minSpan, vFmt: spec.fmt, empty: "No camera data in this run" }, hm);
+  legend.replaceChildren(...series.map((s) => legendItem(s.color, s.label)), el("span", {}, spec.note));
+  camChart.viewKey = v;
+  camChart.set(series, [], xr, [], view);
+  camStatsAndNote(cfg);
+}
+function camStatsAndNote(cfg) {
+  const f = $("camStats"); f.replaceChildren();
+  for (const ch in cfg.channels) {
+    const s = S.series[camKey(ch)]; if (!s) continue;
+    const c = cfg.channels[ch], val = lastVal(s);
+    if (ch === "state") { const x = cfg.states.find((y) => y.code === Math.round(val)); f.append(stat(c.label, x ? x.label : "Unknown", "")); }
+    else if (ch === "bubbles") f.append(stat(c.label, val >= 0.5 ? "Yes" : "No", ""));
+    else f.append(stat(c.label, fmt(val, c.digits), c.unit));
+  }
+  $("camNote").textContent = UI.camView === "state"
+    ? "State and bubbles are a proposal. In this sample run they are generated; with a real camera they would come from OpenCV checks calibrated on labelled frames from the machine."
+    : "Raw image statistics from the camera above the vessel. What they mean for the process has not been validated yet.";
+}
+
 function render() {
   if (!S.cfg) return;
   const tmax = S.following ? curTime() : S.playhead;
@@ -427,6 +491,13 @@ function render() {
   renderLoad(xr, ls, rows);
   renderStats(fs, ls, peaks);
   renderTables(peaks, rows);
+  if (S.cfg.camera) {
+    const noCam = !Object.keys(S.cfg.camera.channels).some((ch) => S.series[camKey(ch)]);
+    $("camEmpty").hidden = !noCam;
+    for (const id of ["camViews", "camBody", "camNote"]) $(id).hidden = noCam;
+    $("camStats").hidden = noCam;
+    if (!noCam) renderCamera(xr);
+  }
 }
 
 function stat(label, value, unit, big) {
@@ -492,6 +563,7 @@ bindTabs("fmocViews", "fmocView", afterFmoc);
 const afterLc = () => { $("lcMetricBox").hidden = UI.lcView !== "consistency"; $("lcShowBox").hidden = UI.lcView !== "time"; };
 $("lcShow").addEventListener("change", (e) => { UI.lcShow = e.target.value; render(); });
 bindTabs("lcViews", "lcView", afterLc);
+bindTabs("camViews", "camView");
 $("fmocMetric").addEventListener("change", (e) => { UI.fmocMetric = e.target.value; render(); });
 $("lcMetric").addEventListener("change", (e) => { UI.lcMetric = e.target.value; render(); });
 
@@ -501,6 +573,7 @@ function applyHash() {
   for (const w of words) {
     if (["trace", "overlay", "cycles"].includes(w)) selectTab("fmocViews", "fmocView", w, afterFmoc);
     if (["time", "doses", "consistency"].includes(w)) selectTab("lcViews", "lcView", w, afterLc);
+    if (["bright", "motion", "state"].includes(w)) selectTab("camViews", "camView", w);
     const lm = { net: "net", fill: "fill", rate: "rate" }[w];
     if (lm) { UI.lcMetric = lm; $("lcMetric").value = lm; }
     const m = { width: "fwhm_s", area: "area", height: "height" }[w];
@@ -554,9 +627,9 @@ function setupRunUI() {
   else { b.className = "banner info"; b.textContent = runName(r) + (r.live ? "" : " (finished)"); b.hidden = false; }
   const dl = $("downloads"); dl.hidden = STATIC;      // downloads need the server
   const id = encodeURIComponent(r.run_id);
-  $("dlFmoc").href = "/api/runs/" + id + "/fmoc.csv"; $("dlLc").href = "/api/runs/" + id + "/loadcell.csv"; $("dlXlsx").href = "/api/runs/" + id + "/run.xlsx";
+  $("dlFmoc").href = "/api/runs/" + id + "/fmoc.csv"; $("dlLc").href = "/api/runs/" + id + "/loadcell.csv"; $("dlXlsx").href = "/api/runs/" + id + "/run.xlsx"; $("dlCam").href = "/api/runs/" + id + "/camera.csv";
   $("runSel").value = S.following ? "__live" : r.run_id;
-  fmocChart.resetZoom(); lcChart.resetZoom();            // a new run starts at the full view
+  fmocChart.resetZoom(); lcChart.resetZoom(); camChart.resetZoom();          // a new run starts at the full view
   renderSensors();
 }
 
@@ -602,6 +675,7 @@ function renderSensors() {
   const ul = $("sensors"); ul.replaceChildren();
   if (STATIC) { ul.append(el("li", {}, "Sample data, no live connection")); return; }
   const names = [[S.cfg.fmoc.sensor, "Fmoc-UV"]].concat(Object.keys(S.cfg.loadcells).map((k) => [k, labelOf(k)]));
+  if (S.cfg.camera) names.push([S.cfg.camera.sensor, S.cfg.camera.label]);
   for (const [k, label] of names) {
     const h = S.health[k] || {};
     const live = S.following !== false;                      // viewing the live run, or a saved one?

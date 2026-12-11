@@ -44,7 +44,9 @@ MAX_BODY = 1_000_000
 KNOWN = {(CFG["fmoc"]["sensor"], ch) for ch in CFG["fmoc"]["channels"]}
 KNOWN |= {(s, "weight_raw") for s in CFG["loadcells"]}
 KNOWN |= {(CFG["fmoc"]["sensor"], ch) for ch in CFG["fmoc"].get("aux", {})}   # e.g. detector cell temperature: shown as a value, not plotted with the absorbance
-SENSORS = [CFG["fmoc"]["sensor"]] + list(CFG["loadcells"])
+CAM = CFG["camera"]
+KNOWN |= {(CAM["sensor"], ch) for ch in CAM["channels"]}
+SENSORS = [CFG["fmoc"]["sensor"]] + list(CFG["loadcells"]) + [CAM["sensor"]]
 
 
 def iso(ts):
@@ -173,10 +175,14 @@ class Hub:
 
 
 def seed_sample(store):
-    if any(r["source"] == "sample" for r in store.runs()):
-        return
-    rows = generate()
     rid = "sample-run"
+    if any(r["source"] == "sample" for r in store.runs()):
+        rows_ = store.samples(rid)
+        if any(r["sensor"] == CAM["sensor"] for r in rows_) and not any(r["channel"] in ("swelling_index", "yellow_b") for r in rows_) \
+                and any(r["channel"] == "state" for r in rows_):
+            return
+        store.delete_run(rid)                   # an older sample without the camera, or with the retired swelling channels: rebuild it
+    rows = generate()
     store.put("run_start", (rid, "Sample run (generated, not from the instrument)", "2000-01-01T00:00:00+00:00",
                             "2000-01-01T00:20:00+00:00", "sample"))
     for t, sensor, ch, v, q in rows:
@@ -232,7 +238,10 @@ def export_rows(store, run_id):
             c = CFG["loadcells"][r["sensor"]]
             lc.append((stamp(r["t"]), r["t"], c["label"], r["value"], round(r["value"] * c["scale"], 3), c["unit"],
                        r["quality"]))
-    return meta, fmoc, lc
+    cam = [(stamp(r["t"]), r["t"], CAM["channels"][r["channel"]]["label"], r["value"],
+            CAM["channels"][r["channel"]]["unit"], r["quality"]) for r in rows
+           if r["sensor"] == CAM["sensor"] and r["channel"] in CAM["channels"]]
+    return meta, fmoc, lc, cam
 
 
 class Server(ThreadingHTTPServer):
@@ -282,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
         p = url.path
         if p == "/api/config":                  # includes the flag thresholds the page draws as reference lines
             return self._send(200, {"title": CFG["title"], "fmoc": CFG["fmoc"], "loadcells": CFG["loadcells"],
-                                    "live": hub.public_run(), "health": hub.health()})
+                                    "camera": CAM, "live": hub.public_run(), "health": hub.health()})
         if p == "/api/runs":
             runs = store.runs()
             for r in runs:
@@ -297,12 +306,13 @@ class Handler(BaseHTTPRequestHandler):
             if what == "data":
                 d = run_data(store, rid)
                 return self._send(200, d) if d else self._send(404, {"error": "no such run"})
-            if what in ("fmoc.csv", "loadcell.csv", "run.xlsx"):
+            if what in ("fmoc.csv", "loadcell.csv", "camera.csv", "run.xlsx"):
                 if not store.run(rid):
                     return self._send(404, {"error": "no such run"})
-                meta, fmoc, lc = export_rows(store, rid)
+                meta, fmoc, lc, cam = export_rows(store, rid)
                 fh = ["time_utc", "t_s", "channel", "value", "quality"]
                 lh = ["time_utc", "t_s", "load_cell", "raw", "weight", "unit", "quality"]
+                ch = ["time_utc", "t_s", "metric", "value", "unit", "quality"]
                 name = "%s" % rid
                 if what == "fmoc.csv":
                     return self._send(200, csv_bytes(fh, fmoc), "text/csv",
@@ -310,8 +320,12 @@ class Handler(BaseHTTPRequestHandler):
                 if what == "loadcell.csv":
                     return self._send(200, csv_bytes(lh, lc), "text/csv",
                                       {"Content-Disposition": 'attachment; filename="%s-loadcell.csv"' % name})
+                if what == "camera.csv":
+                    return self._send(200, csv_bytes(ch, cam), "text/csv",
+                                      {"Content-Disposition": 'attachment; filename="%s-camera.csv"' % name})
                 x = build_xlsx([("Fmoc-UV", [fh] + [list(r) for r in fmoc]),
-                                ("Load cell", [lh] + [list(r) for r in lc])])
+                                ("Load cell", [lh] + [list(r) for r in lc]),
+                                ("Camera", [ch] + [list(r) for r in cam])])
                 return self._send(200, x, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                   {"Content-Disposition": 'attachment; filename="%s.xlsx"' % name})
         # static files
