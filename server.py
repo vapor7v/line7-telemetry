@@ -2,13 +2,16 @@
 
   GET  /                          dashboard
   GET  /api/config                sensors, units, scales
+  GET  /api/latest                newest raw reading of Fmoc-UV and the load cells (read-only; other web pages may read it only from the origins in config.json cors_origins)
   GET  /api/runs                  list of runs
   GET  /api/runs/<id>/data        full series + analysis for one run
   GET  /api/runs/<id>/fmoc.csv    Fmoc-UV samples
   GET  /api/runs/<id>/loadcell.csv  load cell samples
-  GET  /api/runs/<id>/run.xlsx    both, as two sheets
+  GET  /api/runs/<id>/conductivity.csv  conductivity and temperature samples
+  GET  /api/runs/<id>/run.xlsx    all of them, one sheet each
   GET  /stream                    live updates (server-sent events)
   POST /api/ingest                samples from the bridge (needs INGEST_TOKEN when set)
+  POST /api/camera/frame          latest camera picture (JPEG), kept in memory; GET /api/camera/live.jpg returns it
   POST /api/run/end               end the live run (same token rule)
 
 Environment: PORT (default 8000), DATA_DIR (default ./data), INGEST_TOKEN (default none).
@@ -30,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from analysis import DoseAnalyzer, PeakAnalyzer, analyze_run  # noqa: E402
+from analysis import DoseAnalyzer, PeakAnalyzer, analyze_conductivity, analyze_run, conductivity_analyzer  # noqa: E402
 from sample_data import generate  # noqa: E402
 from store import Store  # noqa: E402
 from xlsx import build_xlsx  # noqa: E402
@@ -40,13 +43,16 @@ WEB = ROOT / "web"
 CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 TOKEN = os.environ.get("INGEST_TOKEN", "")
 MAX_BODY = 1_000_000
+LIVE = {"jpg": None, "t": 0.0}           # latest camera picture, kept in memory only (never stored)
 
 KNOWN = {(CFG["fmoc"]["sensor"], ch) for ch in CFG["fmoc"]["channels"]}
 KNOWN |= {(s, "weight_raw") for s in CFG["loadcells"]}
 KNOWN |= {(CFG["fmoc"]["sensor"], ch) for ch in CFG["fmoc"].get("aux", {})}   # e.g. detector cell temperature: shown as a value, not plotted with the absorbance
 CAM = CFG["camera"]
 KNOWN |= {(CAM["sensor"], ch) for ch in CAM["channels"]}
-SENSORS = [CFG["fmoc"]["sensor"]] + list(CFG["loadcells"]) + [CAM["sensor"]]
+COND = CFG["conductivity"]
+KNOWN |= {(COND["sensor"], ch) for ch in COND["channels"]}
+SENSORS = [CFG["fmoc"]["sensor"]] + list(CFG["loadcells"]) + [COND["sensor"], CAM["sensor"]]
 
 
 def iso(ts):
@@ -62,6 +68,7 @@ class Hub:
         self.subs = []
         self.run = None                 # {"run_id","name","started"(epoch),"source"}
         self.last = {}                  # sensor -> epoch of last sample
+        self.latest = {}                # (sensor, channel) -> (value, quality, epoch): newest raw reading, not cleared between runs
         self.last_any = 0.0
         self._reset()
 
@@ -72,6 +79,7 @@ class Hub:
                                  ref_cycles=f.get("ref_cycles", 3), saturation=f.get("saturation_au"),
                                  flat_samples=f.get("flat_top_samples", 8))
         self.dose = {s: DoseAnalyzer(**CFG["dose"]) for s in CFG["loadcells"]}
+        self.cond = conductivity_analyzer(CFG)
 
     def subscribe(self):
         q = queue.Queue(maxsize=2000)
@@ -143,6 +151,7 @@ class Hub:
                 if q == "ok":                   # a sensor that only reports errors is not online
                     self.last[key[0]] = now
                 self.last_any = now
+                self.latest[key] = (v, q, now)
                 self.store.put("sample", (self.run["run_id"], round(t, 3), key[0], key[1], v, q))
                 self._send({"type": "sample", "sensor": key[0], "channel": key[1], "t": round(t, 3), "v": v, "q": q})
                 ok += 1
@@ -151,10 +160,32 @@ class Hub:
                 if key == (CFG["fmoc"]["sensor"], CFG["fmoc"]["primary"]):
                     for pk in self.peak.add(t, v):
                         self._send({"type": "peak", "peak": pk})
+                elif key == (COND["sensor"], COND["primary"]):
+                    for pk in self.cond.add(t, v):
+                        self._send({"type": "cpeak", "peak": pk})
                 elif key[1] == "weight_raw":
                     for ev in self.dose[key[0]].add(t, v):
                         self._send({"type": "dose", "sensor": key[0], "dose": ev})
         return ok, bad
+
+    def latest_view(self):
+        """Newest raw reading of the Fmoc-UV detector and the load cells, as received (no scaling, no analysis)."""
+        now = time.time()
+        rows = []
+
+        def add(sensor, channel, label, unit, confirmed):
+            got = self.latest.get((sensor, channel))
+            rows.append({"sensor": sensor, "channel": channel, "label": label, "unit": unit, "unit_confirmed": confirmed,
+                         "value": None if not got else got[0], "quality": None if not got else got[1],
+                         "age_s": None if not got else round(now - got[2], 1)})
+        f = CFG["fmoc"]
+        for ch, c in f["channels"].items():
+            add(f["sensor"], ch, "Fmoc-UV " + c["label"], f["unit"], f.get("unit_confirmed", False))
+        for ch, c in f.get("aux", {}).items():
+            add(f["sensor"], ch, "Fmoc-UV " + c["label"], "\u00b0C" if c["unit"] == "degC" else c["unit"], True)
+        for sensor, c in CFG["loadcells"].items():
+            add(sensor, "weight_raw", c["label"], "raw", True)
+        return {"readings": rows}
 
     def health(self):
         now = time.time()
@@ -179,9 +210,9 @@ def seed_sample(store):
     if any(r["source"] == "sample" for r in store.runs()):
         rows_ = store.samples(rid)
         if any(r["sensor"] == CAM["sensor"] for r in rows_) and not any(r["channel"] in ("swelling_index", "yellow_b") for r in rows_) \
-                and any(r["channel"] == "state" for r in rows_):
+                and any(r["channel"] == "state" for r in rows_) and any(r["sensor"] == COND["sensor"] for r in rows_):
             return
-        store.delete_run(rid)                   # an older sample without the camera, or with the retired swelling channels: rebuild it
+        store.delete_run(rid)                   # an older sample without the camera or conductivity, or with the retired swelling channels: rebuild it
     rows = generate()
     store.put("run_start", (rid, "Sample run (generated, not from the instrument)", "2000-01-01T00:00:00+00:00",
                             "2000-01-01T00:20:00+00:00", "sample"))
@@ -200,6 +231,7 @@ def run_data(store, run_id, max_points=12000):
         series.setdefault((r["sensor"], r["channel"]), []).append((r["t"], r["value"], r["quality"]))
     ok_series = {k: [(t, v) for t, v, q in pts if q == "ok"] for k, pts in series.items()}
     peaks, doses = analyze_run(ok_series, CFG)
+    cond_events = analyze_conductivity(ok_series, CFG)
     out = {}
     for (sensor, ch), pts in series.items():
         stride = max(1, math.ceil(len(pts) / max_points))
@@ -208,7 +240,7 @@ def run_data(store, run_id, max_points=12000):
     duration = max((pts[-1][0] for pts in series.values() if pts), default=0.0)
     live = bool(hub.run and hub.run["run_id"] == run_id)
     meta["live"] = live
-    return {"run": meta, "series": out, "peaks": peaks, "doses": doses, "duration": duration}
+    return {"run": meta, "series": out, "peaks": peaks, "doses": doses, "cond_events": cond_events, "duration": duration}
 
 
 def csv_bytes(header, rows):
@@ -241,7 +273,10 @@ def export_rows(store, run_id):
     cam = [(stamp(r["t"]), r["t"], CAM["channels"][r["channel"]]["label"], r["value"],
             CAM["channels"][r["channel"]]["unit"], r["quality"]) for r in rows
            if r["sensor"] == CAM["sensor"] and r["channel"] in CAM["channels"]]
-    return meta, fmoc, lc, cam
+    cond = [(stamp(r["t"]), r["t"], COND["channels"][r["channel"]]["label"], r["value"],
+             "°C" if COND["channels"][r["channel"]]["unit"] == "degC" else COND["channels"][r["channel"]]["unit"].replace("uS", "µS"),
+             r["quality"]) for r in rows if r["sensor"] == COND["sensor"] and r["channel"] in COND["channels"]]
+    return meta, fmoc, lc, cam, cond
 
 
 class Server(ThreadingHTTPServer):
@@ -291,7 +326,15 @@ class Handler(BaseHTTPRequestHandler):
         p = url.path
         if p == "/api/config":                  # includes the flag thresholds the page draws as reference lines
             return self._send(200, {"title": CFG["title"], "fmoc": CFG["fmoc"], "loadcells": CFG["loadcells"],
-                                    "camera": CAM, "live": hub.public_run(), "health": hub.health()})
+                                    "camera": CAM, "conductivity": COND, "live": hub.public_run(), "health": hub.health()})
+        if p == "/api/latest":
+            origin = self.headers.get("Origin", "")
+            extra = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if origin in CFG.get("cors_origins", []) else None
+            return self._send(200, hub.latest_view(), extra=extra)
+        if p == "/api/camera/live.jpg":
+            if not LIVE["jpg"]:
+                return self._send(404, {"error": "no camera picture yet"})
+            return self._send(200, LIVE["jpg"], "image/jpeg", {"X-Age-Seconds": "%.1f" % (time.time() - LIVE["t"])})
         if p == "/api/runs":
             runs = store.runs()
             for r in runs:
@@ -306,10 +349,10 @@ class Handler(BaseHTTPRequestHandler):
             if what == "data":
                 d = run_data(store, rid)
                 return self._send(200, d) if d else self._send(404, {"error": "no such run"})
-            if what in ("fmoc.csv", "loadcell.csv", "camera.csv", "run.xlsx"):
+            if what in ("fmoc.csv", "loadcell.csv", "camera.csv", "conductivity.csv", "run.xlsx"):
                 if not store.run(rid):
                     return self._send(404, {"error": "no such run"})
-                meta, fmoc, lc, cam = export_rows(store, rid)
+                meta, fmoc, lc, cam, cond = export_rows(store, rid)
                 fh = ["time_utc", "t_s", "channel", "value", "quality"]
                 lh = ["time_utc", "t_s", "load_cell", "raw", "weight", "unit", "quality"]
                 ch = ["time_utc", "t_s", "metric", "value", "unit", "quality"]
@@ -320,11 +363,15 @@ class Handler(BaseHTTPRequestHandler):
                 if what == "loadcell.csv":
                     return self._send(200, csv_bytes(lh, lc), "text/csv",
                                       {"Content-Disposition": 'attachment; filename="%s-loadcell.csv"' % name})
+                if what == "conductivity.csv":
+                    return self._send(200, csv_bytes(ch, cond), "text/csv",
+                                      {"Content-Disposition": 'attachment; filename="%s-conductivity.csv"' % name})
                 if what == "camera.csv":
                     return self._send(200, csv_bytes(ch, cam), "text/csv",
                                       {"Content-Disposition": 'attachment; filename="%s-camera.csv"' % name})
                 x = build_xlsx([("Fmoc-UV", [fh] + [list(r) for r in fmoc]),
                                 ("Load cell", [lh] + [list(r) for r in lc]),
+                                ("Conductivity", [ch] + [list(r) for r in cond]),
                                 ("Camera", [ch] + [list(r) for r in cam])])
                 return self._send(200, x, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                   {"Content-Disposition": 'attachment; filename="%s.xlsx"' % name})
@@ -368,10 +415,15 @@ class Handler(BaseHTTPRequestHandler):
         if raw is None:
             self.close_connection = True
             return self._send(413, {"error": "payload too large"}, extra={"Connection": "close"})
-        if p not in ("/api/ingest", "/api/run/end"):
+        if p not in ("/api/ingest", "/api/run/end", "/api/camera/frame"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(401, {"error": "bad or missing token"})
+        if p == "/api/camera/frame":
+            if raw[:2] != b"\xff\xd8" or len(raw) < 200:
+                return self._send(400, {"error": "body is not a JPEG picture"})
+            LIVE["jpg"], LIVE["t"] = raw, time.time()
+            return self._send(200, {"ok": True})
         if p == "/api/run/end":
             return self._send(200, {"ended": hub.end_run()})
         try:

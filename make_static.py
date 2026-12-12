@@ -32,7 +32,7 @@ def main():
 
     cfg = server.CFG
     (out / "data" / "config.json").write_text(json.dumps({"title": cfg["title"], "fmoc": cfg["fmoc"],
-                                                          "loadcells": cfg["loadcells"], "camera": cfg["camera"], "live": None,
+                                                          "loadcells": cfg["loadcells"], "camera": cfg["camera"], "conductivity": cfg["conductivity"], "live": None,
                                                           "health": {}}), encoding="utf-8")
     runs = store.runs()
     for r in runs:

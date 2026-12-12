@@ -39,7 +39,8 @@
       "label": "Arm load cell",
       "scale": 0.1,
       "unit": "g",
-      "unit_confirmed": false
+      "unit_confirmed": false,
+      "headline": "change"
     }
   },
   "camera": {
@@ -106,5 +107,53 @@
     "settle_tol": 3.0,
     "min_delta": 20.0,
     "min_samples": 5
-  }
+  },
+  "conductivity": {
+    "sensor": "cond_main",
+    "label": "Conductivity",
+    "location": "Wash line (location to confirm)",
+    "primary": "conductivity",
+    "channels": {
+      "conductivity": {
+        "label": "Conductivity",
+        "unit": "uS/cm",
+        "digits": 2
+      },
+      "cond_temp": {
+        "label": "Temperature",
+        "unit": "degC",
+        "digits": 1
+      }
+    },
+    "unit_confirmed": false,
+    "start_delta": 5.0,
+    "end_frac": 0.1,
+    "uv_delay_s": 6.0,
+    "loop": {
+      "conductivity": {
+        "ma": [
+          4,
+          20
+        ],
+        "range": [
+          0,
+          500
+        ]
+      },
+      "cond_temp": {
+        "ma": [
+          4,
+          20
+        ],
+        "range": [
+          0,
+          100
+        ]
+      }
+    }
+  },
+  "cors_origins": [
+    "http://127.0.0.1:8020",
+    "http://localhost:8020"
+  ]
 }

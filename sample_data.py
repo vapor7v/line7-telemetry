@@ -3,6 +3,9 @@
 This is generated data, not a recording. It is stored with source "sample" and the dashboard
 labels it as such. It has 12 deprotection cycles; from cycle 8 the peaks widen and shrink so the
 width and area flags have something to show, and one cycle has a single-sample spike.
+It also has generated conductivity and temperature readings (a sharp rise after each deprotection, then a high plateau
+while a coupling-like solution passes, then back to the baseline), shaped after what a conductivity trace of an Fmoc
+synthesis is described to look like. They are invented numbers, not a recording.
 It also has generated top-down vessel camera statistics (brightness, motion, state, bubbles) so the camera panel has
 something to show before a real camera is connected. They tell no process story.
 """
@@ -43,9 +46,43 @@ def generate(seed=7, cycles=12, period=100.0):
         part = 0.0 if into <= 0 else (1.0 if into >= 1 else into * into * (3 - 2 * into))
         w = 150.0 + sum((300.0 + 12 * j) for j in range(k)) + add * part
         rows.append((t, "loadcell_disp", "weight_raw", round(w + rng.gauss(0, 0.8), 1), "ok"))
+    rows.extend(_conductivity(rng, cycles, period, total))
     rows.extend(_camera(rng, cycles, period, total))
     rows.sort(key=lambda r: r[0])
     return rows
+
+
+def _conductivity(rng, cycles, period, total, delay=6.0):
+    """Generated conductivity (uS/cm) and temperature (degC) at 2 Hz. Per cycle: a deprotection rise that follows the UV
+    peak by the tubing delay (same width and size trend), a small step that fades, a coupling-like plateau, then a wash
+    back to the baseline. One short stretch in cycle 4 is a sensor error, shown as a gap."""
+    out = []
+    for i in range(int(total * 2)):
+        t = i * 0.5
+        k = min(cycles - 1, int(t // period))
+        tc = t - k * period
+        sigma = 4.0 if k < 7 else 4.0 + 0.45 * (k - 6)
+        amp = 1.10 if k < 7 else 1.10 - 0.07 * (k - 6)
+        dt = tc - (30 + delay)
+        s = sigma if dt < 0 else sigma * 1.7
+        dep = 55.0 * (amp / 1.10) * (math.exp(-0.5 * (dt / s) ** 2) if abs(dt) < 8 * s else 0.0)
+        after = 4.0 * math.exp(-(tc - (30 + delay)) / 25.0) if tc > 30 + delay else 0.0
+        if tc < 64:
+            coup = 0.0
+        elif tc < 68:
+            coup = 180.0 * (tc - 64) / 4.0
+        elif tc < 88:
+            coup = 180.0
+        else:
+            coup = 180.0 * math.exp(-(tc - 88) / 3.0)
+        cond = 3.0 + 0.4 * math.sin(t / 90.0) + dep + after + coup + rng.gauss(0, 0.15)
+        temp = 24.0 + 0.8 * math.sin(t / 140.0) + 1.5 * (coup / 180.0) + rng.gauss(0, 0.05)
+        q = "sensor_error" if (k == 3 and 76 <= tc < 79) else "ok"
+        if q != "ok":
+            cond = temp = 0.0
+        out.append((t, "cond_main", "conductivity", round(cond, 2), q))
+        out.append((t, "cond_main", "cond_temp", round(temp, 2), q))
+    return out
 
 
 def _camera(rng, cycles, period, total):

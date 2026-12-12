@@ -206,6 +206,11 @@ def cmd_json(a):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):          # never crash on a stray byte from the device when printing
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["list", "scan", "log", "json"])
     ap.add_argument("--port", default="COM5")

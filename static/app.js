@@ -3,7 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 const COLORS = { abs_365: "#1b5faa", abs_460: "#8aa0b8", loadcell_disp: "#0f766e", loadcell_arm: "#6b7fa8",
-  brightness_l: "#6d3fa0", motion: "#6d3fa0" };
+  brightness_l: "#6d3fa0", motion: "#6d3fa0", conductivity: "#a8327d", cond_temp: "#9a6b2f" };
 const REF_GREY = "#9aa8b8", FLAG = "#b45309", UV = "#1b5faa";
 
 const S = {
@@ -13,14 +13,16 @@ const S = {
   series: {},           // "sensor/channel" -> {t:[], v:[], q:[]}
   peaks: [],
   doses: {},            // sensor -> [events]
+  condEvents: [],       // rises in the conductivity
   duration: 0,
   playhead: 0,          // review mode only
   playing: false,
   buffer: null,         // live messages held while a run loads
   health: {},
   hoverPeak: null,
+  condHover: null,
 };
-const UI = { fmocView: "trace", fmocMetric: "fwhm_s", lcView: "time", lcMetric: "net", lcShow: "rel", camView: "bright" };
+const UI = { fmocView: "trace", fmocMetric: "fwhm_s", lcView: "time", lcMetric: "net", lcShow: "loadcell_disp", camView: "bright", condView: "cond", condDelay: null };
 
 /* ---------- helpers ---------- */
 function fmtT(s) {
@@ -120,7 +122,8 @@ class Chart {
     let lo = Infinity, hi = -Infinity;
     for (const s of this.series) {
       const a = lowerBound(s.t, this.xr[0]), b = Math.min(s.n, lowerBound(s.t, this.xr[1] + 1e-9));
-      for (let i = a; i < b; i++) if (s.q[i] === "ok") { const v = s.v[i] * s.k - (s.off || 0); if (v < lo) lo = v; if (v > hi) hi = v; }
+      const skipTo = this.o.skipS && s.n ? s.t[0] + this.o.skipS : -Infinity;      // start-up readings do not set the scale
+      for (let i = a; i < b; i++) if (s.q[i] === "ok" && s.t[i] >= skipTo) { const v = s.v[i] * s.k - (s.off || 0); if (v < lo) lo = v; if (v > hi) hi = v; }
     }
     for (const h of this.hl) { if (h.y < lo) lo = h.y; if (h.y > hi) hi = h.y; }
     if (!isFinite(lo)) { lo = 0; hi = 1; }
@@ -173,8 +176,11 @@ class Chart {
     for (const s of this.series) {
       c.globalAlpha = s.alpha === undefined ? 1 : s.alpha; c.strokeStyle = s.color; c.lineWidth = s.lw || 1.6; c.beginPath(); let pen = false;
       const a = Math.max(0, lowerBound(s.t, x0) - 1), b = Math.min(s.n, lowerBound(s.t, x1) + 1);
+      let lastT = null;
       for (let i = a; i < b; i++) {
         if (s.q[i] !== "ok") { pen = false; continue; }
+        if (lastT !== null && s.t[i] - lastT > (this.o.gapS || 8)) pen = false;      // a pause in the readings is a gap, not a straight line
+        lastT = s.t[i];
         const x = X(s.t[i]), y = Y(s.v[i] * s.k - (s.off || 0));
         if (pen) c.lineTo(x, y); else { c.moveTo(x, y); pen = true; }
       }
@@ -256,6 +262,7 @@ const AU = () => (S.cfg ? S.cfg.fmoc.unit : "");
 const fmocChart = new Chart($("fmocChart"), { zero: true, minSpan: 0.2, yFmt: (v) => v.toFixed(2), vFmt: (v) => v.toFixed(3) + " " + AU(), empty: "No Fmoc-UV data in this run" });
 const lcChart = new Chart($("lcChart"), { zero: false, minSpan: 2, yFmt: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)), vFmt: (v) => v.toFixed(2), empty: "No load cell data in this run" });
 
+const condChart = new Chart($("condChart"), { zero: true, minSpan: 20, yFmt: (v) => v.toFixed(0), vFmt: (v) => v.toFixed(2) + " \u00b5S/cm", empty: "No conductivity data in this run", gapS: 5 });
 const camChart = new Chart($("camChart"), { zero: true, minSpan: 20, yFmt: (v) => v.toFixed(0), vFmt: (v) => v.toFixed(1), empty: "No camera data in this run" });
 
 /* ---------- data views ---------- */
@@ -332,9 +339,18 @@ function renderFmoc(xr, fs, peaks) {
     });
     box.replaceChildren(legendItem(UV, METRICS[m].label + " (" + u + "), one point per cycle"), el("span", {}, "Orange points are flagged cycles."));
   } else {
-    fmocChart.set(fs, peaks.map((p) => ({ n: p.n, t0: p.t_start, t1: p.t_end, flag: p.flags.length > 0, hot: S.hoverPeak === p.n })), xr, [], { tooltip: true, xFmt: fmtT, xTicks: timeTicks, dots: false, zero: true, minSpan: 0.2, yFmt: (v) => v.toFixed(2), vFmt: (v) => v.toFixed(3) + " " + AU(), empty: "No Fmoc-UV data in this run" });
-    box.replaceChildren(...fs.map((s) => legendItem(s.color, s.label + " absorbance (" + AU() + ")")));
+    fmocChart.set(fs, peaks.map((p) => ({ n: p.n, t0: p.t_start, t1: p.t_end, flag: p.flags.length > 0, hot: S.hoverPeak === p.n })), xr, [], { skipS: STARTUP_S, tooltip: true, xFmt: fmtT, xTicks: timeTicks, dots: false, zero: true, minSpan: 0.2, yFmt: (v) => v.toFixed(2), vFmt: (v) => v.toFixed(3) + " " + AU(), empty: "No Fmoc-UV data in this run" });
+    const items = fs.map((s) => legendItem(s.color, s.label + " absorbance (" + AU() + ")"));
+    const main = fs.find((s) => s.key === S.cfg.fmoc.primary);
+    if (main && startupSpike(main)) items.push(el("span", {}, "The first " + STARTUP_S + " s (detector start-up) are not used to scale the chart, so the start-up spike runs off the top."));
+    box.replaceChildren(...items);
   }
+}
+const STARTUP_S = 10;
+function startupSpike(s) {
+  let early = -Infinity, late = -Infinity;
+  for (let i = 0; i < visibleCount(s); i++) { if (s.q[i] !== "ok") continue; if (s.t[i] < s.t[0] + STARTUP_S) early = Math.max(early, s.v[i]); else late = Math.max(late, s.v[i]); }
+  return isFinite(early) && isFinite(late) && early > late * 1.5 + 0.1;
 }
 
 /* Load cell: for each dose, the weight change against time since the rise began */
@@ -355,7 +371,7 @@ function doseProfile(sensor, ev) {
   if (t5 === null) t5 = s.t[i0];
   const t = [], v = [], q = [];
   for (let i = Math.max(0, i0 - 3); i < iStop; i++) { t.push(s.t[i] - t5); v.push(s.v[i] - ev.from); q.push(s.q[i]); }
-  const dur = t95 !== null ? t95 - t5 : null;
+  const dur = t95 !== null && t95 - t5 >= 0.3 ? t95 - t5 : null;      // a weight that arrives in one step has no fill time
   return { t, v, q, dur, rate: dur && dur > 0 ? 0.9 * net / dur * scaleOf(sensor) : null };
 }
 function doseRows() {
@@ -414,7 +430,7 @@ function renderLoad(xr, ls, rows) {
     });
     const items = r.series.map((s) => legendItem(s.color, s.label));
     items.push(el("span", {}, LC_METRICS[m].label + " (" + u + "), one point per dose. " +
-      (r.hl.length ? "Orange points are outside the 3-sigma limits." : "Mean and limits appear after " + SIGMA_MIN_DOSES + " doses.")));
+      (r.hl.length ? "Orange points are outside the 3-sigma limits. The limits are provisional: they come from the doses so far, and about 20 are needed for them to be reliable." : "Mean and limits appear after " + SIGMA_MIN_DOSES + " doses, and are provisional until about 20.")));
     box.replaceChildren(...items);
   } else if (UI.lcView === "doses") {
     const series = [], used = new Set();
@@ -430,7 +446,7 @@ function renderLoad(xr, ls, rows) {
   } else {
     /* Cells sit at very different resting loads (a claw weighs kilograms, an empty cup grams), so on one shared
        scale the small cell looks flat. Default: each line shows the change from its own first reading. */
-    const mode = UI.lcShow, rel = mode === "rel";
+    const mode = UI.lcShow, rel = mode === "rel" || mode === "loadcell_arm";
     let shown = ls.filter((s) => mode === "rel" || mode === "abs" || s.key === mode);
     shown = shown.map((s) => {
       let off = 0;
@@ -439,6 +455,69 @@ function renderLoad(xr, ls, rows) {
     });
     lcChart.set(shown, [], xr, [], { tooltip: true, xFmt: fmtT, xTicks: timeTicks, zero: rel, minSpan: rel ? 5 : 2, yFmt: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)), vFmt: (v) => (rel && v > 0 ? "+" : "") + v.toFixed(2), empty: "No load cell data in this run" });
     box.replaceChildren(...shown.map((s) => legendItem(s.color, s.label + (rel ? " (change from its first reading, " : " (") + unitOf(s.key) + ")")));
+  }
+}
+
+/* ---------- conductivity ---------- */
+const condKey = (ch) => S.cfg.conductivity.sensor + "/" + ch;
+const condUnit = (ch) => { const u = S.cfg.conductivity.channels[ch].unit; return u === "degC" ? "\u00b0C" : u.replace("uS", "\u00b5S"); };
+function condSeries(ch) {
+  const s = S.series[condKey(ch)]; if (!s) return null;
+  return { key: ch, label: S.cfg.conductivity.channels[ch].label, color: COLORS[ch], t: s.t, v: s.v, q: s.q, n: visibleCount(s), k: 1 };
+}
+/* Each trace is drawn as a share of its own largest value in the shown time range, so their shapes can be compared. */
+function normalised(ser, shift, label, color, lw, alpha) {
+  const t = ser.t.map((x) => x + shift); let mx = 0;
+  for (let i = 0; i < ser.n; i++) if (ser.q[i] === "ok" && ser.v[i] > mx) mx = ser.v[i];
+  return { label, color, t, v: ser.v, q: ser.q, n: Math.min(ser.n, lowerBound(t, cutoff() + shift + 1e-9)), k: mx > 0 ? 100 / mx : 1, lw, alpha };
+}
+function renderCondOverlay(events) {
+  const out = [], ref = S.series[condKey(S.cfg.conductivity.primary)]; if (!ref) return { out, maxLen: 30 };
+  for (const p of events) {
+    const a = lowerBound(ref.t, p.t_start - 5), b = Math.min(ref.t.length, lowerBound(ref.t, p.t_end + 5)), t = [], v = [], q = [];
+    for (let i = a; i < b; i++) { t.push(ref.t[i] - p.t_start); v.push(ref.v[i] - p.baseline); q.push(ref.q[i]); }
+    out.push({ label: "Rise " + p.n, color: S.condHover === p.n ? "#a8327d" : "#d49ac0", t, v, q, n: t.length, k: 1, lw: S.condHover === p.n ? 3 : 1.4, alpha: S.condHover === p.n ? 1 : 0.7, z: S.condHover === p.n ? 1 : 0 });
+  }
+  out.sort((x, y) => x.z - y.z);
+  return { out, maxLen: Math.max(30, ...events.map((p) => p.t_end - p.t_start + 5)) };
+}
+function renderCond(xr) {
+  const cfg = S.cfg.conductivity, v = UI.condView, legend = $("condLegend");
+  condChart.viewKey = v;
+  const base = { tooltip: true, xFmt: fmtT, xTicks: timeTicks, dots: false, gapS: 5 };
+  if (v === "uv") {
+    const c = condSeries(cfg.primary), u = S.series[S.cfg.fmoc.sensor + "/" + S.cfg.fmoc.primary];
+    const delay = UI.condDelay === null ? (cfg.uv_delay_s || 0) : UI.condDelay;
+    const series = [];
+    if (u) series.push(normalised({ t: u.t, v: u.v, q: u.q, n: visibleCount(u) }, delay, "Fmoc-UV " + S.cfg.fmoc.channels[S.cfg.fmoc.primary].label + " (shifted)", UV, 1.4, 0.9));
+    if (c) series.push(normalised(c, 0, "Conductivity", COLORS.conductivity, 1.8, 1));
+    condChart.set(series, [], xr, [], Object.assign({}, base, { zero: true, minSpan: 100, yFmt: (x) => x.toFixed(0) + "%", vFmt: (x) => x.toFixed(0) + " % of its maximum" }));
+    legend.replaceChildren(...series.map((s) => legendItem(s.color, s.label)), el("span", {}, "Each trace is scaled to its own maximum. The UV trace is moved later by the tubing delay so the two can be compared; set the delay until the first rises line up."));
+  } else if (v === "rises") {
+    const o = renderCondOverlay(S.condEvents.filter((p) => p.t_end <= cutoff()));
+    condChart.set(o.out, [], [-5, o.maxLen], [], { tooltip: false, xTicks: secTicks, xFmt: (t) => Math.round(t) + " s", zero: true, minSpan: 20, yFmt: (x) => x.toFixed(0), vFmt: (x) => x.toFixed(2), empty: "Overlay appears once a rise has finished", gapS: 5 });
+    legend.replaceChildren(legendItem("#d49ac0", "Each rise"), el("span", {}, "Every curve starts where its rise starts, with the baseline removed (\u00b5S/cm). Hover a table row to highlight one."));
+  } else {
+    const ch = v === "temp" ? "cond_temp" : cfg.primary, ser = condSeries(ch), c = cfg.channels[ch];
+    const series = [ser].filter(Boolean);
+    const events = ch === cfg.primary ? S.condEvents.filter((p) => p.t_end <= cutoff()).map((p, i) => ({ n: i + 1, t0: p.t_start, t1: p.t_end, flag: false, hot: S.condHover === p.n })) : [];
+    condChart.set(series, events, xr, [], Object.assign({}, base, { zero: ch === cfg.primary, minSpan: ch === cfg.primary ? 20 : 4, yFmt: (x) => x.toFixed(ch === cfg.primary ? 0 : 1), vFmt: (x) => x.toFixed(c.digits) + " " + condUnit(ch), empty: "No conductivity data in this run" }));
+    legend.replaceChildren(...series.map((s) => legendItem(s.color, s.label + " (" + condUnit(ch) + ")")), el("span", {}, ch === cfg.primary ? "Shaded bands are rises above the baseline." : "Temperature measured by the sensor's own built-in element."));
+  }
+  const f = $("condStats"); f.replaceChildren();
+  for (const ch in cfg.channels) { const s = S.series[condKey(ch)]; if (s) f.append(stat(cfg.channels[ch].label, fmt(lastVal(s), cfg.channels[ch].digits), condUnit(ch), ch === cfg.primary)); }
+  const ev = S.condEvents.filter((p) => p.t_end <= cutoff()), p = ev[ev.length - 1];
+  if (p) f.append(stat("Last rise", String(p.n)), stat("Height", fmt(p.height, 1), "\u00b5S/cm"), stat("Area", fmt(p.area, 0), "\u00b5S/cm s"), stat("Width", fmt(p.fwhm_s, 1), "s"));
+  $("condNote").textContent = cfg.location + ". Raw readings from the conductivity sensor. What a rise means for the process has not been validated yet, so nothing is judged from it." + (S.run && S.run.source === "sample" ? " In this sample run the readings are generated." : "");
+  const tb = $("riseTable").querySelector("tbody"); tb.replaceChildren();
+  if (!ev.length) { const tr = el("tr"); tr.append(el("td", { colspan: 6, class: "empty" }, "No rises found yet. A rise is listed once the conductivity is back near its baseline.")); tb.append(tr); }
+  for (const e of ev) {
+    const tr = el("tr");
+    tr.addEventListener("mouseenter", () => { S.condHover = e.n; render(); });
+    tr.addEventListener("mouseleave", () => { S.condHover = null; render(); });
+    [String(e.n), fmtT(e.t_peak), fmt(e.height, 1) + " \u00b5S/cm", fmt(e.area, 0) + " \u00b5S/cm s", e.fwhm_s === null ? "-" : fmt(e.fwhm_s, 1) + " s", fmt(e.recovery_s, 1) + " s"]
+      .forEach((c, i) => tr.append(el("td", i >= 2 ? { class: "num" } : {}, c)));
+    tb.append(tr);
   }
 }
 
@@ -477,8 +556,27 @@ function renderState(xr, legend) {
   camChart.set([], [], xr, [], view);
 }
 
+let liveTimer = null, liveUrl = null;
+async function liveTick() {
+  const img = $("camLiveImg"), cap = $("camLiveCap");
+  try {
+    const r = await fetch("/api/camera/live.jpg", { cache: "no-store" });
+    if (!r.ok) { img.hidden = true; cap.textContent = "No camera picture received yet. Start the camera program (camera/camera.py) and it appears here."; return; }
+    const age = Number(r.headers.get("X-Age-Seconds") || 0), blob = await r.blob();
+    const old = liveUrl; liveUrl = URL.createObjectURL(blob); img.src = liveUrl; img.hidden = false; if (old) URL.revokeObjectURL(old);
+    cap.textContent = age > 10 ? "The camera stopped sending " + Math.round(age) + " s ago. This is the last picture." : "Live, updated " + (age < 1.5 ? "just now" : Math.round(age) + " s ago") + ". Anyone with this dashboard link can see it.";
+  } catch (e) { img.hidden = true; cap.textContent = "The live picture is not available from this copy of the dashboard."; }
+}
+function setLive(on) {
+  $("camLive").hidden = !on;
+  document.querySelector("#camBody .cam-main").hidden = on;
+  if (on && !liveTimer) { liveTick(); liveTimer = setInterval(liveTick, 1000); }
+  if (!on && liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+}
 function renderCamera(xr) {
   const cfg = S.cfg.camera, v = UI.camView, legend = $("camLegend");
+  setLive(v === "live");
+  if (v === "live") { camStatsAndNote(cfg); return; }
   const get = (ch) => camSeries(ch);
   const hm = { tooltip: true, xFmt: fmtT, xTicks: timeTicks, dots: false };
   if (v === "state") { renderState(xr, legend); camStatsAndNote(cfg); return; }
@@ -498,12 +596,12 @@ function camStatsAndNote(cfg) {
   for (const ch in cfg.channels) {
     const s = S.series[camKey(ch)]; if (!s) continue;
     const c = cfg.channels[ch], val = lastVal(s);
-    if (ch === "state") { const x = cfg.states.find((y) => y.code === Math.round(val)); f.append(stat(c.label, x ? x.label : "Unknown", "")); }
-    else if (ch === "bubbles") f.append(stat(c.label, val >= 0.5 ? "Yes" : "No", ""));
+    if (ch === "state") { const x = cfg.states.find((y) => y.code === Math.round(val)); f.append(stat(c.label + " (demo)", x ? x.label : "Unknown", "")); }
+    else if (ch === "bubbles") f.append(stat(c.label + " (demo)", val >= 0.5 ? "Yes" : "No", ""));
     else f.append(stat(c.label, fmt(val, c.digits), c.unit));
   }
-  $("camNote").textContent = UI.camView === "state"
-    ? "State and bubbles are a proposal. In this sample run they are generated; with a real camera they would come from OpenCV checks calibrated on labelled frames from the machine."
+  $("camNote").textContent = UI.camView === "live" ? "A picture from the camera, about once a second. It is not stored." : UI.camView === "state"
+    ? "Demo only. State and bubbles are not measured: the real camera program does not produce them. They would come from checks built and tested on labelled frames from the machine, and nothing here is validated."
     : "Raw image statistics from the camera above the vessel. What they mean for the process has not been validated yet.";
 }
 
@@ -525,7 +623,7 @@ function render() {
   }
   const noFmoc = fs.length === 0, noLc = ls.length === 0;      // no samples at all in this run yet
   $("fmocEmpty").hidden = !noFmoc; $("lcEmpty").hidden = !noLc;
-  for (const id of ["fmocViews", "fmocChart", "fmocLegend", "peakWrap"]) $(id).hidden = noFmoc;
+  for (const id of ["fmocViews", "fmocChart", "fmocLegend", "peakWrap", "flagNote"]) $(id).hidden = noFmoc;
   for (const id of ["lcViews", "lcChart", "lcLegend", "doseWrap"]) $(id).hidden = noLc;
   fmocChart.viewKey = UI.fmocView; lcChart.viewKey = UI.lcView;
   const peaks = S.peaks.filter((p) => p.t_end <= cutoff());
@@ -534,6 +632,13 @@ function render() {
   renderLoad(xr, ls, rows);
   renderStats(fs, ls, peaks);
   renderTables(peaks, rows);
+  if (S.cfg.conductivity) {
+    const noCond = !Object.keys(S.cfg.conductivity.channels).some((ch) => S.series[condKey(ch)]);
+    $("condEmpty").hidden = !noCond;
+    for (const id of ["condViews", "condChart", "condLegend", "riseWrap", "condNote"]) $(id).hidden = noCond;
+    $("condStats").hidden = noCond;
+    if (!noCond) renderCond(xr);
+  }
   if (S.cfg.camera) {
     const noCam = !Object.keys(S.cfg.camera.channels).some((ch) => S.series[camKey(ch)]);
     $("camEmpty").hidden = !noCam;
@@ -562,10 +667,18 @@ function renderStats(fs, ls, peaks) {
   const p = peaks[peaks.length - 1];
   if (p) { f.append(stat("Last cycle", String(p.n)), stat("Height", fmt(p.height, 3), u), stat("Area", fmt(p.area, 2), u + " s"), stat("Width", fmt(p.fwhm_s, 1), "s")); }
   const l = $("lcStats"); l.replaceChildren();
-  for (const s of ls) { const raw = lastVal(S.series[s.key + "/weight_raw"]); l.append(stat(s.label, raw === null ? "-" : fmt(raw * s.k, 2), unitOf(s.key), true)); }
+  for (const s of ls) {
+    const ser = S.series[s.key + "/weight_raw"], raw = lastVal(ser);
+    if ((S.cfg.loadcells[s.key] || {}).headline === "change") {      // a cell that carries heavy tooling: its own weight is not a measurement, the change is
+      let first = null; for (let i = 0; i < ser.t.length; i++) if (ser.q[i] === "ok") { first = ser.v[i]; break; }
+      const d = raw === null || first === null ? null : (raw - first) * s.k;
+      l.append(stat(s.label + ", change from start", d === null ? "-" : (d > 0 ? "+" : "") + fmt(d, 2), unitOf(s.key), true));
+    } else l.append(stat(s.label, raw === null ? "-" : fmt(raw * s.k, 2), unitOf(s.key), true));
+  }
 }
 const NOTES = { broadening: "Wider than the first cycles", low_area: "Area well below the first cycles", no_return_to_baseline: "Did not return to baseline", saturated: "Flat top: detector at its limit, height and width not reliable" };
 function renderTables(peaks, rows) {
+  const f = S.cfg.fmoc; $("flagNote").textContent = "Notes are provisional rules, not validated on real runs: a cycle is marked when its width is over " + f.broaden_ratio + " times, or its area under " + f.area_ratio + " times, the median of the first " + f.ref_cycles + " cycles.";
   const tb = $("peakTable").querySelector("tbody"); tb.replaceChildren();
   if (!peaks.length) { const tr = el("tr"); tr.append(el("td", { colspan: 7, class: "empty" }, "No cycles found yet. A cycle appears once its peak returns to baseline.")); tb.append(tr); }
   for (const p of peaks) {
@@ -607,6 +720,9 @@ const afterLc = () => { $("lcMetricBox").hidden = UI.lcView !== "consistency"; $
 $("lcShow").addEventListener("change", (e) => { UI.lcShow = e.target.value; render(); });
 bindTabs("lcViews", "lcView", afterLc);
 bindTabs("camViews", "camView");
+const afterCond = () => { $("condDelayBox").hidden = UI.condView !== "uv"; };
+bindTabs("condViews", "condView", afterCond);
+$("condDelay").addEventListener("input", (e) => { UI.condDelay = Number(e.target.value); $("condDelayOut").textContent = e.target.value + " s"; render(); });
 $("fmocMetric").addEventListener("change", (e) => { UI.fmocMetric = e.target.value; render(); });
 $("lcMetric").addEventListener("change", (e) => { UI.lcMetric = e.target.value; render(); });
 
@@ -616,7 +732,9 @@ function applyHash() {
   for (const w of words) {
     if (["trace", "overlay", "cycles"].includes(w)) selectTab("fmocViews", "fmocView", w, afterFmoc);
     if (["time", "doses", "consistency"].includes(w)) selectTab("lcViews", "lcView", w, afterLc);
-    if (["bright", "motion", "state"].includes(w)) selectTab("camViews", "camView", w);
+    if (["bright", "motion", "state", "live"].includes(w)) selectTab("camViews", "camView", w);
+    const cm = { cond: "cond", temp: "temp", withuv: "uv", rises: "rises" }[w];
+    if (cm) selectTab("condViews", "condView", cm, afterCond);
     const lm = { net: "net", fill: "fill", rate: "rate" }[w];
     if (lm) { UI.lcMetric = lm; $("lcMetric").value = lm; }
     const m = { width: "fwhm_s", area: "area", height: "height" }[w];
@@ -643,7 +761,7 @@ async function loadRun(runId, follow) {
   const d = await getJSON("/api/runs/" + encodeURIComponent(runId) + "/data");
   S.run = d.run; S.following = follow && d.run.live; S.series = {}; S.hoverPeak = null;
   for (const k in d.series) S.series[k] = d.series[k];
-  S.peaks = d.peaks; S.doses = d.doses; S.duration = d.duration;
+  S.peaks = d.peaks; S.doses = d.doses; S.condEvents = d.cond_events || []; S.duration = d.duration;
   S.playhead = d.duration;
   const buf = S.buffer; S.buffer = null;
   if (S.following) buf.forEach(applyLive);
@@ -670,9 +788,9 @@ function setupRunUI() {
   else { b.className = "banner info"; b.textContent = runName(r) + (r.live ? "" : " (finished)"); b.hidden = false; }
   const dl = $("downloads"); dl.hidden = STATIC;      // downloads need the server
   const id = encodeURIComponent(r.run_id);
-  $("dlFmoc").href = "/api/runs/" + id + "/fmoc.csv"; $("dlLc").href = "/api/runs/" + id + "/loadcell.csv"; $("dlXlsx").href = "/api/runs/" + id + "/run.xlsx"; $("dlCam").href = "/api/runs/" + id + "/camera.csv";
+  $("dlFmoc").href = "/api/runs/" + id + "/fmoc.csv"; $("dlLc").href = "/api/runs/" + id + "/loadcell.csv"; $("dlXlsx").href = "/api/runs/" + id + "/run.xlsx"; $("dlCam").href = "/api/runs/" + id + "/camera.csv"; $("dlCond").href = "/api/runs/" + id + "/conductivity.csv";
   $("runSel").value = S.following ? "__live" : r.run_id;
-  fmocChart.resetZoom(); lcChart.resetZoom(); camChart.resetZoom();          // a new run starts at the full view
+  fmocChart.resetZoom(); lcChart.resetZoom(); condChart.resetZoom(); camChart.resetZoom();          // a new run starts at the full view
   renderSensors();
 }
 
@@ -703,6 +821,9 @@ function applyLive(m) {
   } else if (m.type === "peak") {
     if (!S.peaks.some((p) => p.n === m.peak.n)) S.peaks.push(m.peak);
     scheduleRender();
+  } else if (m.type === "cpeak") {
+    if (!S.condEvents.some((p) => p.n === m.peak.n)) S.condEvents.push(m.peak);
+    scheduleRender();
   } else if (m.type === "dose") {
     const a = S.doses[m.sensor] || (S.doses[m.sensor] = []);
     if (!a.some((d) => d.n === m.dose.n)) a.push(m.dose);
@@ -718,6 +839,7 @@ function renderSensors() {
   const ul = $("sensors"); ul.replaceChildren();
   if (STATIC) { ul.append(el("li", {}, "Sample data, no live connection")); return; }
   const names = [[S.cfg.fmoc.sensor, "Fmoc-UV"]].concat(Object.keys(S.cfg.loadcells).map((k) => [k, labelOf(k)]));
+  if (S.cfg.conductivity) names.push([S.cfg.conductivity.sensor, S.cfg.conductivity.label]);
   if (S.cfg.camera) names.push([S.cfg.camera.sensor, S.cfg.camera.label]);
   for (const [k, label] of names) {
     const h = S.health[k] || {};
@@ -780,6 +902,7 @@ async function init() {
   const notes = [];
   if (!S.cfg.fmoc.unit_confirmed) notes.push("Absorbance unit shown as " + S.cfg.fmoc.unit + " until confirmed");
   if (Object.values(S.cfg.loadcells).some((c) => !c.unit_confirmed)) notes.push("load cell weight is the raw reading x 0.1, shown as g until confirmed");
+  if (S.cfg.conductivity && !S.cfg.conductivity.unit_confirmed) notes.push("conductivity scaling (4-20 mA to \u00b5S/cm) and sensor location are to be confirmed");
   f.textContent = notes.length ? notes.join("; ") + "." : "";
   connect();
   if (pick) await loadRun(pick.run_id, !!live);

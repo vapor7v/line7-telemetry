@@ -20,7 +20,7 @@ def _median3(a, b, c):
 class PeakAnalyzer:
     def __init__(self, start_delta=0.05, end_frac=0.05, max_peak_s=600.0,
                  broaden_ratio=1.2, area_ratio=0.5, ref_cycles=3,
-                 saturation=None, flat_samples=8, flat_tol=0.003):
+                 saturation=None, flat_samples=8, flat_tol=0.003, rearm=False):
         self.saturation = saturation        # detector limit in signal units, None = unknown
         self.flat_samples = flat_samples    # this many samples in a row at the top = flat-topped peak
         self.flat_tol = flat_tol
@@ -30,6 +30,8 @@ class PeakAnalyzer:
         self.broaden_ratio = broaden_ratio
         self.area_ratio = area_ratio
         self.ref_cycles = ref_cycles
+        self.rearm = rearm                  # after a peak ends, wait until the signal is back below the start level before looking for the next
+        self._armed = True
         self.peaks = []
         self._raw = deque(maxlen=3)         # last raw samples, for the median-of-3 spike filter
         self._warm = []
@@ -56,6 +58,10 @@ class PeakAnalyzer:
                 self.baseline = statistics.median(self._warm)
             return []
         if self._buf is None:
+            if not self._armed:
+                if v - self.baseline < self.start_delta:
+                    self._armed = True
+                return []
             if v - self.baseline >= self.start_delta:
                 self._b0 = self.baseline
                 self._buf = [(t, v)]
@@ -70,6 +76,8 @@ class PeakAnalyzer:
         if back or too_long:
             peak = self._finish(complete=back)
             self._buf = None
+            if self.rearm:
+                self._armed = False
             return [peak] if peak else []
         return []
 
@@ -168,6 +176,25 @@ class DoseAnalyzer:
             return [ev]
         self.base = settled
         return []
+
+
+def conductivity_analyzer(cfg):
+    """Finds each rise of the conductivity above its baseline (height, area, width, time back to baseline).
+    No flags: what a rise means for the process is not validated yet, so nothing is judged."""
+    c = cfg.get("conductivity", {})
+    return PeakAnalyzer(start_delta=c.get("start_delta", 5.0), end_frac=c.get("end_frac", 0.1),
+                        ref_cycles=10 ** 9, flat_samples=10 ** 9, rearm=True)
+
+
+def analyze_conductivity(series, cfg):
+    """series: {(sensor, channel): [(t, v), ...]} -> list of rises."""
+    c = cfg.get("conductivity")
+    if not c:
+        return []
+    pk = conductivity_analyzer(cfg)
+    for t, v in series.get((c["sensor"], c["primary"]), []):
+        pk.add(t, v)
+    return pk.peaks
 
 
 def analyze_run(series, cfg):

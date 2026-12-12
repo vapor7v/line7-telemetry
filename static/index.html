@@ -22,6 +22,7 @@
       <div class="menu-list">
         <a id="dlFmoc" href="#">Fmoc-UV (CSV)</a>
         <a id="dlLc" href="#">Load cell (CSV)</a>
+        <a id="dlCond" href="#">Conductivity (CSV)</a>
         <a id="dlCam" href="#">Vessel camera (CSV)</a>
         <a id="dlXlsx" href="#">All sheets (Excel)</a>
       </div>
@@ -71,6 +72,7 @@
         <tbody></tbody>
       </table>
     </div>
+    <p class="note" id="flagNote"></p>
   </section>
 
   <section class="panel" aria-labelledby="lcH">
@@ -84,10 +86,10 @@
       <button type="button" role="tab" data-view="consistency" aria-selected="false">Dose consistency</button>
       <label class="metric" id="lcShowBox">Show
         <select id="lcShow">
+          <option value="loadcell_disp">Dispenser only</option>
+          <option value="loadcell_arm">Arm only, change from start</option>
           <option value="rel">Both, change from start</option>
           <option value="abs">Both, actual weight</option>
-          <option value="loadcell_disp">Dispenser only</option>
-          <option value="loadcell_arm">Arm only</option>
         </select>
       </label>
       <label class="metric" id="lcMetricBox" hidden>Measure
@@ -113,6 +115,37 @@
     </div>
   </section>
 
+  <section class="panel" aria-labelledby="condH">
+    <div class="panel-head">
+      <h2 id="condH">Conductivity</h2>
+      <dl class="stats" id="condStats"></dl>
+    </div>
+    <div class="views" id="condViews" role="tablist" aria-label="Conductivity views">
+      <button type="button" role="tab" data-view="cond" aria-selected="true">Conductivity</button>
+      <button type="button" role="tab" data-view="temp" aria-selected="false">Temperature</button>
+      <button type="button" role="tab" data-view="uv" aria-selected="false">With Fmoc-UV</button>
+      <button type="button" role="tab" data-view="rises" aria-selected="false">Rises overlaid</button>
+      <label class="metric" id="condDelayBox" hidden>Tubing delay
+        <input id="condDelay" type="range" min="0" max="60" step="0.5" value="6" aria-label="Delay between the UV cell and the conductivity cell">
+        <output id="condDelayOut">6 s</output>
+      </label>
+    </div>
+    <div class="empty-state" id="condEmpty" hidden>
+      <strong>Conductivity sensor not sending data yet</strong>
+      <span>Readings appear here as soon as the board reports them. The sensor needs its transmitter connected first.</span>
+    </div>
+    <div class="chart" id="condChart"><canvas role="img" aria-label="Conductivity over time"></canvas><div class="tip" hidden></div></div>
+    <div class="legend" id="condLegend"></div>
+    <div class="table-wrap" id="riseWrap">
+      <table id="riseTable">
+        <caption class="sr">Rises in conductivity</caption>
+        <thead><tr><th>#</th><th>Time</th><th class="num">Height</th><th class="num">Area</th><th class="num">Width at half height</th><th class="num">Back to baseline</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="note" id="condNote"></p>
+  </section>
+
   <section class="panel" aria-labelledby="camH">
     <div class="panel-head">
       <h2 id="camH">Vessel camera (top view)</h2>
@@ -121,7 +154,8 @@
     <div class="views" id="camViews" role="tablist" aria-label="Vessel camera views">
       <button type="button" role="tab" data-view="bright" aria-selected="true">Brightness</button>
       <button type="button" role="tab" data-view="motion" aria-selected="false">Motion</button>
-      <button type="button" role="tab" data-view="state" aria-selected="false">State (proposed)</button>
+      <button type="button" role="tab" data-view="state" aria-selected="false">State (demo)</button>
+      <button type="button" role="tab" data-view="live" aria-selected="false">Live picture</button>
     </div>
     <div class="empty-state" id="camEmpty" hidden>
       <strong>Vessel camera not sending data yet</strong>
@@ -132,6 +166,10 @@
         <div class="chart" id="camChart"><canvas role="img" aria-label="Vessel camera readings over time"></canvas><div class="tip" hidden></div></div>
         <div class="legend" id="camLegend"></div>
       </div>
+    </div>
+    <div class="cam-live" id="camLive" hidden>
+      <img id="camLiveImg" alt="Live picture from the vessel camera" hidden>
+      <p class="note" id="camLiveCap"></p>
     </div>
     <p class="note" id="camNote"></p>
   </section>

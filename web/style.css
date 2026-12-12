@@ -27,11 +27,12 @@ body > * { max-width: 1180px; margin-left: auto; margin-right: auto; }
 /* header */
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 18px 0 14px; }
 h1 { font-size: 1.15rem; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
-.sensors { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: 0.88rem; }
-.sensors li { display: flex; align-items: center; gap: 7px; }
-.chip { background: var(--surface); border: 1px solid var(--rule); border-radius: 999px; padding: 4px 12px 4px 10px; }
-.chip b { color: var(--ink); font-weight: 600; }
-.chip .state { color: var(--muted); }
+.top h1 { order: 1; }
+.controls { order: 2; }
+.sensors { order: 3; flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 10px; list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: 0.88rem; }
+.chip { flex: 1 1 190px; display: grid; grid-template-columns: auto 1fr; column-gap: 9px; row-gap: 1px; align-items: center; min-width: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 12px; }
+.chip b { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip .state { grid-column: 2; color: var(--muted); font-size: 0.8rem; }
 .chip.on { border-color: #b7dcc3; }
 .chip.on .state { color: var(--ok); font-weight: 500; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: #b8c1cc; flex: none; }
@@ -115,3 +116,5 @@ footer { color: var(--muted); font-size: 0.8rem; padding-top: 4px; }
   .cam-body { flex-direction: column; }
   .cam-main { width: 100%; }
 }
+
+.cam-live img { display: block; max-width: 100%; border-radius: 8px; border: 1px solid var(--rule); margin-top: 12px; }
